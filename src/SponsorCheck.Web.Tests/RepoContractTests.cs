@@ -61,6 +61,7 @@ public class RepoContractTests
             "SponsorCheckBundleInPullRequest",
             "SponsorExemption",
             "PrivateSponsorMaxTermMonths",
+            AuthorModel.GitHubYearlyPricesMetadata,
             .. Platform.All.Select(_ => _.AuthorAccountMetadata),
             .. Platform.All.Select(_ => _.TokenProperty)
         ];

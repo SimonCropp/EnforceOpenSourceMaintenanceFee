@@ -124,6 +124,8 @@
       <_SponsorCheck_LandingUrlFromVer>@(_SponsorCheck_SelfVer->'%(SponsorLandingUrl)')</_SponsorCheck_LandingUrlFromVer>
       <_SponsorCheck_PrivateMaxMonthsFromRef>@(_SponsorCheck_Self->'%(PrivateSponsorMaxTermMonths)')</_SponsorCheck_PrivateMaxMonthsFromRef>
       <_SponsorCheck_PrivateMaxMonthsFromVer>@(_SponsorCheck_SelfVer->'%(PrivateSponsorMaxTermMonths)')</_SponsorCheck_PrivateMaxMonthsFromVer>
+      <_SponsorCheck_GitHubYearlyPricesFromRef>@(_SponsorCheck_Self->'%(GitHubSponsorsYearlyPrices)')</_SponsorCheck_GitHubYearlyPricesFromRef>
+      <_SponsorCheck_GitHubYearlyPricesFromVer>@(_SponsorCheck_SelfVer->'%(GitHubSponsorsYearlyPrices)')</_SponsorCheck_GitHubYearlyPricesFromVer>
       <_SponsorCheck_CheckTransitiveFromRef>@(_SponsorCheck_Self->'%(CheckTransitiveReferences)')</_SponsorCheck_CheckTransitiveFromRef>
       <_SponsorCheck_CheckTransitiveFromVer>@(_SponsorCheck_SelfVer->'%(CheckTransitiveReferences)')</_SponsorCheck_CheckTransitiveFromVer>
 
@@ -243,11 +245,14 @@
       <_SponsorCheck_FetchOpenCollective Condition="'$(_SponsorCheck_FetchOpenCollective)' == ''">$(_SponsorCheck_OpenCollectiveFromVer)</_SponsorCheck_FetchOpenCollective>
       <_SponsorCheck_FetchPolar>$(_SponsorCheck_PolarFromRef)</_SponsorCheck_FetchPolar>
       <_SponsorCheck_FetchPolar Condition="'$(_SponsorCheck_FetchPolar)' == ''">$(_SponsorCheck_PolarFromVer)</_SponsorCheck_FetchPolar>
+      <_SponsorCheck_FetchGitHubYearlyPrices>$(_SponsorCheck_GitHubYearlyPricesFromRef)</_SponsorCheck_FetchGitHubYearlyPrices>
+      <_SponsorCheck_FetchGitHubYearlyPrices Condition="'$(_SponsorCheck_FetchGitHubYearlyPrices)' == ''">$(_SponsorCheck_GitHubYearlyPricesFromVer)</_SponsorCheck_FetchGitHubYearlyPrices>
     </PropertyGroup>
     <ItemGroup>
       <_SponsorCheck_FetchProps Include="_SponsorCheck_FetchGitHub=$([MSBuild]::Escape('$(_SponsorCheck_FetchGitHub)'))" />
       <_SponsorCheck_FetchProps Include="_SponsorCheck_FetchOpenCollective=$([MSBuild]::Escape('$(_SponsorCheck_FetchOpenCollective)'))" />
       <_SponsorCheck_FetchProps Include="_SponsorCheck_FetchPolar=$([MSBuild]::Escape('$(_SponsorCheck_FetchPolar)'))" />
+      <_SponsorCheck_FetchProps Include="_SponsorCheck_FetchGitHubYearlyPrices=$([MSBuild]::Escape('$(_SponsorCheck_FetchGitHubYearlyPrices)'))" />
       <_SponsorCheck_FetchProps Include="_SponsorCheck_FetchUserSecretsId=$([MSBuild]::Escape('$(UserSecretsId)'))" />
     </ItemGroup>
     <MSBuild Condition="'$(SponsorListOverride)' == '' and '$(_SponsorCheck_FetchGitHub)$(_SponsorCheck_FetchOpenCollective)$(_SponsorCheck_FetchPolar)' != ''"
@@ -287,6 +292,8 @@
         SponsorLandingUrlFromVer="$(_SponsorCheck_LandingUrlFromVer)"
         PrivateSponsorMaxTermMonthsFromRef="$(_SponsorCheck_PrivateMaxMonthsFromRef)"
         PrivateSponsorMaxTermMonthsFromVer="$(_SponsorCheck_PrivateMaxMonthsFromVer)"
+        GitHubSponsorsYearlyPricesFromRef="$(_SponsorCheck_GitHubYearlyPricesFromRef)"
+        GitHubSponsorsYearlyPricesFromVer="$(_SponsorCheck_GitHubYearlyPricesFromVer)"
         GitHubToken="$(GitHubToken)"
         OpenCollectiveToken="$(OpenCollectiveToken)"
         PolarToken="$(PolarToken)"
@@ -397,6 +404,7 @@
         GitHubSponsorsAccount="$(_SponsorCheck_FetchGitHub)"
         OpenCollectiveAccount="$(_SponsorCheck_FetchOpenCollective)"
         PolarAccount="$(_SponsorCheck_FetchPolar)"
+        GitHubSponsorsYearlyPrices="$(_SponsorCheck_FetchGitHubYearlyPrices)"
         GitHubToken="$(GitHubToken)"
         OpenCollectiveToken="$(OpenCollectiveToken)"
         PolarToken="$(PolarToken)"

@@ -165,12 +165,38 @@ public class SharedFetchResultTests
     {
         var result = new SharedFetchResult("GitHubSponsors", "acmecorp", "0123456789abcdef", []);
 
-        await Assert.That(result.IsFor("GitHubSponsors", "acmecorp", "0123456789abcdef")).IsTrue();
+        await Assert.That(result.IsFor("GitHubSponsors", "acmecorp", "0123456789abcdef", "")).IsTrue();
         // The registry hands back the canonical id, but an item spec is whatever was written.
-        await Assert.That(result.IsFor("githubsponsors", "acmecorp", "0123456789abcdef")).IsTrue();
-        await Assert.That(result.IsFor("Polar", "acmecorp", "0123456789abcdef")).IsFalse();
-        await Assert.That(result.IsFor("GitHubSponsors", "someoneelse", "0123456789abcdef")).IsFalse();
-        await Assert.That(result.IsFor("GitHubSponsors", "acmecorp", "none")).IsFalse();
+        await Assert.That(result.IsFor("githubsponsors", "acmecorp", "0123456789abcdef", "")).IsTrue();
+        await Assert.That(result.IsFor("Polar", "acmecorp", "0123456789abcdef", "")).IsFalse();
+        await Assert.That(result.IsFor("GitHubSponsors", "someoneelse", "0123456789abcdef", "")).IsFalse();
+        await Assert.That(result.IsFor("GitHubSponsors", "acmecorp", "none", "")).IsFalse();
+        // Declared yearly prices decide which one-time sponsors are in the list.
+        await Assert.That(result.IsFor("GitHubSponsors", "acmecorp", "0123456789abcdef", "60;240")).IsFalse();
+    }
+
+    [Test]
+    public async Task YearlyPrices_RoundTripThroughAnItem()
+    {
+        var result = new SharedFetchResult("GitHubSponsors", "acmecorp", "0123456789abcdef", ["alice"], YearlyPrices: "60;240;1200");
+
+        var read = SharedFetchResult.FromItems([Copy(result.ToItem())]);
+
+        await Assert.That(read).HasSingleItem();
+        await Assert.That(read[0].YearlyPrices).IsEqualTo("60;240;1200");
+        await Assert.That(read[0].IsFor("GitHubSponsors", "acmecorp", "0123456789abcdef", "60;240;1200")).IsTrue();
+    }
+
+    [Test]
+    public async Task YearlyPricesOf_IsReadOffThePlatformTheFetchRunsOn()
+    {
+        GitHubYearlyPrices.TryParse("1200;60", out var prices, out _);
+        var gitHub = SponsorFetch.Configure(PlatformRegistry.Get("GitHubSponsors"), prices);
+        await Assert.That(SharedFetchResult.YearlyPricesOf(gitHub)).IsEqualTo("60;1200");
+        await Assert.That(SharedFetchResult.YearlyPricesOf(PlatformRegistry.Get("GitHubSponsors"))).IsEqualTo("");
+        // Only GitHub Sponsors has the setting.
+        var polar = SponsorFetch.Configure(PlatformRegistry.Get("Polar"), prices);
+        await Assert.That(SharedFetchResult.YearlyPricesOf(polar)).IsEqualTo("");
     }
 
     [Test]

@@ -8,6 +8,7 @@
          import build\SponsorCheck.targets. The shared fetch has to be keyed on one of them. -->
     <PackageReference Include="SponsorCheck" Version="$(SponsorCheckVersion)"
                       PrivateAssets="all"
-                      GitHubSponsorsAccount="acmecorp" />
+                      GitHubSponsorsAccount="acmecorp"
+                      GitHubSponsorsYearlyPrices="$(FixtureYearlyPrices)" />
   </ItemGroup>
 </Project>

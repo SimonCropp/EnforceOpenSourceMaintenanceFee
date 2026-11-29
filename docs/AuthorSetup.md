@@ -46,6 +46,26 @@ For this to map cleanly to "an effective month of sponsor status", set GitHub Sp
 
 Recurring sponsors are bundled while their sponsorship is active and dropped as soon as it lapses, independent of this window.
 
+#### Yearly sponsors
+
+GitHub Sponsors has no yearly tier, so a sponsor who pays for a year up front does it as a one-time payment. Nothing in that payment says what it was for: $1,200 is a year at $100 a month or twenty years at $5. SponsorCheck does not guess. To offer yearly sponsorship, list the one-time amounts that buy a year with `GitHubSponsorsYearlyPrices` on the SponsorCheck reference, in whole dollars separated by `;`:
+
+```xml
+<PackageReference Include="SponsorCheck" Version="..." PrivateAssets="all"
+                  GitHubSponsorsAccount="VerifyTests"
+                  GitHubSponsorsYearlyPrices="60;240;360;1200" />
+```
+
+A one-time payment of exactly one of those amounts is bundled for **a calendar year from the payment**; any other one-time payment stays at one month. Then publish a one-time tier at each price so sponsors can pick it. Verify, whose monthly tiers are $5, $20, $30 and $100 by company size, would publish one-time tiers at $60, $240, $360 and $1,200. A price need not be twelve times a monthly tier, so a discounted year ($1,000 for a year at $100 a month) works too.
+
+Things worth knowing:
+
+- **The amount is what counts, not the tier it went through.** GitHub doesn't let a profile turn off custom amounts, so a sponsor who types $240 rather than picking the $240 tier has paid a listed price and gets the year.
+- **Only the latest payment is visible.** GitHub keeps one sponsorship per sponsor, so a second payment replaces the first. A yearly sponsor who renews early starts a new year from the renewal, and one who later makes a smaller one-time payment drops to that payment's month.
+- **Keep a retired price listed for a year.** When a yearly price changes, sponsors who paid the old one are still inside their year. Removing the old price from the list cuts them to a month.
+- The pack log at normal verbosity says how many sponsors paid a listed price, which is the way to confirm the list matches the profile's tiers. A list that doesn't parse, such as `1,200` or `$60`, fails the pack with [SC110](BundlerDiagnosticCodes.md#sc110).
+- On the command line, `;` separates properties, so a list passed there is written with `%3B` in place of each `;`.
+
 
 ### [OpenCollective](https://opencollective.com)
 

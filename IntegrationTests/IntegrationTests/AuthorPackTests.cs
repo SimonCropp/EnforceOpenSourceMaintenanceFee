@@ -453,6 +453,52 @@ public class AuthorPackTests
         await Assert.That(result.Combined).DoesNotContain($"PolarToken={token}");
     }
 
+    [Test]
+    public async Task SharedFetch_YearlyPrices_ReachTheCallAndTheBundler()
+    {
+        // GitHubSponsorsYearlyPrices on each SponsorCheck reference (the fixtures read it from
+        // FixtureYearlyPrices). It decides which one-time sponsors are in the list, so it is part of
+        // what the fetch is asked and of what each project checks before taking the result. Written
+        // out of order: the result records the canonical form, and every project still takes it.
+        // The call prints the value escaped, as it passes it.
+        var (result, _) = await ThePackageBuilder.TryPackToFeed(
+            "SharedFetch",
+            useOverrideList: false,
+            extraProperties: new Dictionary<string, string>
+            {
+                ["GitHubToken"] = "",
+                ["FixtureYearlyPrices"] = "1200%3B60"
+            },
+            projectFile: "SharedFetch.slnx",
+            verbosity: "detailed");
+
+        await Assert.That(result.Combined).Contains("_SponsorCheck_FetchGitHubYearlyPrices=1200%3b60");
+        await Assert.That(Occurrences(result.Combined, fetchedOnce)).IsEqualTo(1).Because(result.Combined);
+        await Assert.That(Occurrences(result.Combined, reportedShared)).IsEqualTo(3).Because(result.Combined);
+    }
+
+    [Test]
+    public async Task YearlyPrices_ThatDoNotParse_FailThePackWithSC110()
+    {
+        var (result, _) = await ThePackageBuilder.TryPackToFeed(
+            "SharedFetch",
+            useOverrideList: false,
+            extraProperties: new Dictionary<string, string>
+            {
+                ["GitHubToken"] = "",
+                ["FixtureYearlyPrices"] = "60%3B1%2C200"
+            },
+            projectFile: "SharedFetch.slnx",
+            verbosity: "detailed");
+
+        await Assert.That(result.ExitCode).IsNotEqualTo(0).Because(result.Combined);
+        await Assert.That(result.Combined).Contains("error SC110");
+        await Assert.That(result.Combined).Contains("contains '1,200', which is not a positive whole number of dollars");
+        // Nothing is fetched for a pack that is going to fail.
+        await Assert.That(Occurrences(result.Combined, fetchedOnce)).IsEqualTo(0).Because(result.Combined);
+        await Assert.That(result.Combined).DoesNotContain("error SC102");
+    }
+
     static int Occurrences(string haystack, string needle)
     {
         var count = 0;

@@ -36,6 +36,46 @@ public sealed class AuthorModel
             ? months
             : null;
 
+    /// <summary>The one-time GitHub Sponsors amounts that buy a year, in whole dollars separated by
+    /// ';'. Blank means every one-time payment counts for one month. Only a list the bundler accepts is
+    /// emitted; anything else would fail the pack with SC110.</summary>
+    public string GitHubYearlyPrices { get; set; } = "";
+
+    public const string GitHubYearlyPricesMetadata = "GitHubSponsorsYearlyPrices";
+
+    public bool OffersGitHubYearlyPrices => EnabledPlatforms.Any(_ => _.Platform.Kind == PlatformKind.GitHub);
+
+    /// <summary>Mirrors the bundler's rule (NumberStyles.None per price, at least $1, ';'-separated,
+    /// empty entries skipped): the prices ascending and de-duplicated, or null when the list is blank
+    /// or would fail with SC110.</summary>
+    public IReadOnlyList<int>? ParsedGitHubYearlyPrices
+    {
+        get
+        {
+            var prices = new SortedSet<int>();
+            foreach (var part in GitHubYearlyPrices.Split(';'))
+            {
+                var price = part.Trim();
+                if (price.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!int.TryParse(price, NumberStyles.None, CultureInfo.InvariantCulture, out var dollars) || dollars < 1)
+                {
+                    return null;
+                }
+
+                prices.Add(dollars);
+            }
+
+            return prices.Count == 0 ? null : [.. prices];
+        }
+    }
+
+    public bool IsGitHubYearlyPricesInvalid =>
+        GitHubYearlyPrices.Replace(";", "").Trim().Length > 0 && ParsedGitHubYearlyPrices is null;
+
     public PlatformSelection Selection(PlatformKind kind) => Platforms[kind];
 
     public OverrideSelection Selection(OverrideKind kind) => Overrides[kind];

@@ -221,6 +221,22 @@
                         <p class="validation-error">Use a positive whole number of months, e.g. 6. Anything else fails the pack with SC109.</p>
                     }
                 </div>
+                @if (model.OffersGitHubYearlyPrices)
+                {
+                    <div class="field" style="margin-top:1rem">
+                        <label for="gitHubYearlyPrices">GitHub Sponsors yearly prices <a class="docs-link" href="@DocLinks.YearlySponsors" target="_blank">docs</a></label>
+                        <p class="hint">GitHub Sponsors has no yearly tier, so a year paid up front is a one-time payment, which otherwise counts for one month. List the one-time amounts that buy a year, in whole dollars separated by ';'. Leave blank if yearly sponsorship isn't offered.</p>
+                        <input id="gitHubYearlyPrices"
+                               type="text"
+                               placeholder="60;240;1200"
+                               @bind="model.GitHubYearlyPrices"
+                               @bind:event="oninput" />
+                        @if (model.IsGitHubYearlyPricesInvalid)
+                        {
+                            <p class="validation-error">Use whole dollars separated by ';', e.g. 60;240;1200. Anything else fails the pack with SC110.</p>
+                        }
+                    </div>
+                }
                 break;
 
             case outputStep:

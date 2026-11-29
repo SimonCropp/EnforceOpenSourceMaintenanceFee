@@ -221,6 +221,7 @@ public static class SponsorCheckLog
         "SC107" => "Platform credential rejected",
         "SC108" => "Platform rate limit exhausted",
         "SC109" => "Invalid PrivateSponsorMaxTermMonths",
+        "SC110" => "Invalid GitHubSponsorsYearlyPrices",
         _ => code
     };
 }

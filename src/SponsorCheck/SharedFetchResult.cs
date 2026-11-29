@@ -12,15 +12,21 @@
 // A failure travels the same way and for the same reason: the same account asked with the same
 // credentials fails the same way, so every project reports it without asking again. That matters
 // most for the failure the repeated fetch used to cause, an exhausted rate limit.
+//
+// YearlyPrices is the canonical GitHubYearlyPrices the fetch ran with, empty for other platforms.
+// They decide which one-time sponsors are still in the list, so a project only takes a result
+// fetched with its own.
 public sealed record SharedFetchResult(
     string Platform,
     string Owner,
     string Credentials,
     IReadOnlyList<string> Accounts,
-    SharedFetchFailure? Failure = null)
+    SharedFetchFailure? Failure = null,
+    string YearlyPrices = "")
 {
     const string ownerMetadata = "Owner";
     const string credentialsMetadata = "Credentials";
+    const string yearlyPricesMetadata = "YearlyPrices";
     const string accountsMetadata = "Accounts";
     const string failureKindMetadata = "FailureKind";
     const string failureMessageMetadata = "FailureMessage";
@@ -34,19 +40,25 @@ public sealed record SharedFetchResult(
         TaskLoggingHelper log)
     {
         var credentials = Fingerprint(tokens);
+        var yearlyPrices = YearlyPricesOf(platform);
         try
         {
             var accounts = await SponsorFetch.WithCandidateTokens(platform, owner, tokens, log)
                 .ConfigureAwait(false);
-            return new(platform.Id, owner, credentials, accounts);
+            return new(platform.Id, owner, credentials, accounts, YearlyPrices: yearlyPrices);
         }
         // Everything, not only the platform errors: a dropped connection fails every project that
         // asks next just the same, and each of those waits out its own timeout to learn it.
         catch (Exception exception)
         {
-            return new(platform.Id, owner, credentials, [], SharedFetchFailure.From(exception));
+            return new(platform.Id, owner, credentials, [], SharedFetchFailure.From(exception), yearlyPrices);
         }
     }
+
+    // Read off the platform the fetch runs on, so what a result records can't drift from what it
+    // was fetched with.
+    public static string YearlyPricesOf(ISponsorshipPlatform platform) =>
+        platform is GitHubSponsorsPlatform gitHub ? gitHub.YearlyPrices.ToString() : "";
 
     // Identifies a set of candidate tokens without being one. It is compared for equality and
     // nothing else, and it ends up in a build log wherever item metadata does, so it is a
@@ -63,10 +75,14 @@ public sealed record SharedFetchResult(
         return Convert.ToHexStringLower(digest, 0, 8);
     }
 
-    public bool IsFor(string platform, string owner, string credentials) =>
+    public bool IsFor(string platform, string owner, string credentials, string yearlyPrices) =>
+        IsForAccount(platform, owner) &&
+        string.Equals(Credentials, credentials, StringComparison.Ordinal) &&
+        string.Equals(YearlyPrices, yearlyPrices, StringComparison.Ordinal);
+
+    public bool IsForAccount(string platform, string owner) =>
         string.Equals(Platform, platform, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(Owner, owner, StringComparison.Ordinal) &&
-        string.Equals(Credentials, credentials, StringComparison.Ordinal);
+        string.Equals(Owner, owner, StringComparison.Ordinal);
 
     // Free text travels base64. Item metadata is an escaped string to MSBuild, so an account or a
     // platform's error text containing a '%' followed by two hex digits would come back as a
@@ -77,6 +93,7 @@ public sealed record SharedFetchResult(
         item.SetMetadata(ownerMetadata, Encode(Owner));
         item.SetMetadata(credentialsMetadata, Credentials);
         item.SetMetadata(accountsMetadata, Encode(string.Join(accountSeparator.ToString(), Accounts)));
+        item.SetMetadata(yearlyPricesMetadata, Encode(YearlyPrices));
         if (Failure != null)
         {
             item.SetMetadata(failureKindMetadata, Failure.Kind);
@@ -110,7 +127,8 @@ public sealed record SharedFetchResult(
         if (string.IsNullOrWhiteSpace(platform) ||
             string.IsNullOrWhiteSpace(credentials) ||
             !TryDecode(item.GetMetadata(ownerMetadata), out var owner) ||
-            !TryDecode(item.GetMetadata(accountsMetadata), out var joinedAccounts))
+            !TryDecode(item.GetMetadata(accountsMetadata), out var joinedAccounts) ||
+            !TryDecode(item.GetMetadata(yearlyPricesMetadata), out var yearlyPrices))
         {
             return false;
         }
@@ -128,7 +146,7 @@ public sealed record SharedFetchResult(
         }
 
         var accounts = joinedAccounts.Split([accountSeparator], StringSplitOptions.RemoveEmptyEntries);
-        result = new(platform, owner, credentials, accounts, failure);
+        result = new(platform, owner, credentials, accounts, failure, yearlyPrices);
         return true;
     }
 

@@ -44,6 +44,44 @@ public class FetchSponsorListTaskTests
     }
 
     [Test]
+    public async Task YearlyPrices_TravelWithTheResult()
+    {
+        // In canonical form, so a project that wrote "1200; 60" takes a result fetched for "60;1200".
+        var task = new FetchSponsorListTask
+        {
+            BuildEngine = new StubBuildEngine(),
+            GitHubSponsorsAccount = "acmecorp",
+            GitHubSponsorsYearlyPrices = "1200; 60"
+        };
+
+        await Assert.That(task.Execute()).IsTrue();
+
+        var results = SharedFetchResult.FromItems(task.Fetched);
+        await Assert.That(results).HasSingleItem();
+        await Assert.That(results[0].YearlyPrices).IsEqualTo("60;1200");
+    }
+
+    [Test]
+    public async Task YearlyPricesThatDoNotParse_SkipTheGitHubFetch()
+    {
+        // The bundler fails each project with SC110 before it would look at the result.
+        var engine = new StubBuildEngine();
+        var task = new FetchSponsorListTask
+        {
+            BuildEngine = engine,
+            GitHubSponsorsAccount = "acmecorp",
+            GitHubSponsorsYearlyPrices = "1,200",
+            PolarAccount = "acme"
+        };
+
+        await Assert.That(task.Execute()).IsTrue();
+        await Assert.That(engine.Errors).IsEmpty();
+
+        var results = SharedFetchResult.FromItems(task.Fetched);
+        await Assert.That(results.Select(_ => _.Platform)).IsEquivalentTo(["Polar"]);
+    }
+
+    [Test]
     public async Task OneResultPerPlatform()
     {
         var task = new FetchSponsorListTask
