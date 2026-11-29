@@ -6,8 +6,11 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
     // sponsorshipsAsMaintainer (not the simpler `sponsors` connection) so each sponsorship exposes
     // isOneTimePayment / isActive / createdAt. activeOnly:false includes lapsed recurring sponsors
     // and one-time payments past their window; IsValidAt filters them explicitly so the one-time
-    // inclusion window is driven by SponsorCheck (one month from createdAt) rather than GitHub's
-    // own "active" definition for one-time payments.
+    // inclusion window is driven by SponsorCheck (one month from the latest payment) rather than
+    // GitHub's own "active" definition for one-time payments.
+    //
+    // tierSelectedAt is what dates that payment. A sponsor who pays again keeps the same
+    // sponsorship, so createdAt is their first payment and tierSelectedAt their latest.
     //
     // includePrivate stays true even though private sponsors are never bundled (IsPublic drops
     // them). Asking for them is what makes the excluded count knowable, so the pack log can tell
@@ -23,6 +26,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                 isActive
                 isOneTimePayment
                 createdAt
+                tierSelectedAt
                 privacyLevel
                 sponsorEntity {
                   __typename
@@ -39,6 +43,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                 isActive
                 isOneTimePayment
                 createdAt
+                tierSelectedAt
                 privacyLevel
                 sponsorEntity {
                   __typename
@@ -179,14 +184,14 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
     }
 
     // Recurring sponsors count while their sponsorship is active. One-time sponsors count for one
-    // month from the payment date — pairs with the OSS author setting GitHub's "Set minimum amount"
-    // to match their min monthly tier, so a single one-time payment of at least the tier value
-    // effectively earns one month of sponsor status.
+    // month from their latest payment — pairs with the OSS author setting GitHub's "Set minimum
+    // amount" to match their min monthly tier, so a single one-time payment of at least the tier
+    // value effectively earns one month of sponsor status.
     public static bool IsValidAt(SponsorshipEntry entry, DateTime now)
     {
         if (entry.IsOneTimePayment)
         {
-            return entry.CreatedAt + OneTimeWindow >= now;
+            return entry.PaidAt + OneTimeWindow >= now;
         }
 
         return entry.IsActive;
@@ -276,7 +281,15 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         bool IsOneTimePayment,
         bool IsActive,
         DateTime CreatedAt,
-        bool IsPrivate);
+        bool IsPrivate,
+        DateTime? TierSelectedAt = null)
+    {
+        // When a one-time sponsor last paid. GitHub records the tier a second or so before the
+        // sponsorship it belongs to, so the later of the two is taken rather than tierSelectedAt
+        // alone, which would date a first payment a moment early.
+        public DateTime PaidAt =>
+            TierSelectedAt is { } selected && selected > CreatedAt ? selected : CreatedAt;
+    }
 
     public readonly record struct PageResult(
         bool UserExists,
@@ -297,7 +310,8 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
             var fatal = new List<JsonElement>();
             foreach (var error in errors.EnumerateArray())
             {
-                if (IsExpectedNotFound(error))
+                if (IsExpectedNotFound(error) ||
+                    IsWindowFieldError(error))
                 {
                     continue;
                 }
@@ -339,6 +353,29 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         var (userExists, userEntries, userNext, userCursor) = ParseConnection(data, "user");
         var (orgExists, orgEntries, orgNext, orgCursor) = ParseConnection(data, "organization");
         return new(userExists, orgExists, userEntries, orgEntries, userNext, orgNext, userCursor, orgCursor);
+    }
+
+    // tierSelectedAt only moves a one-time payment's window later. If GitHub refuses it to this
+    // viewer (an error whose path runs through it, with null in its place), the pack falls back to
+    // dating the payment by createdAt, as it did before the field was read, rather than failing.
+    static bool IsWindowFieldError(JsonElement error)
+    {
+        if (!error.TryGetProperty("path", out var path) ||
+            path.ValueKind != JsonValueKind.Array)
+        {
+            return false;
+        }
+
+        foreach (var segment in path.EnumerateArray())
+        {
+            if (segment.ValueKind == JsonValueKind.String &&
+                segment.GetString() is "tierSelectedAt")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     static bool IsClassicPatForbidden(JsonElement error, out string? orgName)
@@ -487,13 +524,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
             return false;
         }
 
-        if (!node.TryGetProperty("createdAt", out var createdAt) ||
-            createdAt.ValueKind != JsonValueKind.String ||
-            !DateTime.TryParse(
-                createdAt.GetString(),
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out var when))
+        if (ParseTimestamp(node, "createdAt") is not { } when)
         {
             return false;
         }
@@ -509,7 +540,27 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                         privacy.ValueKind == JsonValueKind.String &&
                         string.Equals(privacy.GetString(), "PRIVATE", StringComparison.OrdinalIgnoreCase);
 
-        entry = new(loginValue!, isOneTime, isActive, when, isPrivate);
+        // Only moves a one-time payment's window later, so a value that is missing or unreadable
+        // leaves the entry dated by createdAt, as it was before the field was read.
+        var tierSelectedAt = ParseTimestamp(node, "tierSelectedAt");
+
+        entry = new(loginValue!, isOneTime, isActive, when, isPrivate, tierSelectedAt);
         return true;
+    }
+
+    static DateTime? ParseTimestamp(JsonElement node, string name)
+    {
+        if (node.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(
+                value.GetString(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var when))
+        {
+            return when;
+        }
+
+        return null;
     }
 }

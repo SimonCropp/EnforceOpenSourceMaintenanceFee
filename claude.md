@@ -187,6 +187,16 @@ The end month is the whole mechanism. Nothing about a private sponsorship is che
 
 Regression coverage: `GitHubSponsorsPlatformTests.FetchSponsorAccounts_ExcludesPrivateSponsorsAndReportsTheCount` / `_LapsedPrivateSponsor_CountedOnce`, `OpenCollectivePlatformTests.FetchSponsorAccounts_RequestsIsIncognitoAndReportsExcludedCount`, the `VerifySponsorshipTaskTests.PrivateSponsor_*` block (fixed clock, and every fixture claims an account absent from the hash list so a pass proves the check was skipped rather than satisfied), `AuthorPackTests.PrivateSponsorMaxTermMonths_*`, and `ConsumerBuildTests.PrivateSponsor_PublisherNarrowedCap_FailsWithSC053` (9 months out is inside the 12-month default and outside the fixture's cap of 6, so it only passes if the cap actually reached the consumer's verifier).
 
+## One-time GitHub payments
+
+A one-time GitHub sponsor counts for `GitHubSponsorsPlatform.OneTimeWindow` from `SponsorshipEntry.PaidAt`.
+
+- **A payment is dated by `tierSelectedAt`, not `createdAt`.** A sponsor who pays again keeps the same sponsorship (one per login, checked against a live account), so `createdAt` is their first payment and `tierSelectedAt` their latest. `PaidAt` takes the later of the two because GitHub records a first payment's tier about a second before the sponsorship itself.
+- **The field degrades to the old rule.** A missing `tierSelectedAt`, or an error whose path runs through it (`IsWindowFieldError`, which keeps it from being fatal), leaves the payment dated by `createdAt`, which is what the bundler did before it read the field. It only moves a window later, so losing it must never fail a pack that used to succeed.
+- **A payment's duration is never inferred from its amount.** That was tried, as the amount over the lowest published monthly tier, and dropped: when tiers are priced by the sponsor's size (Verify's $5/$20/$30/$100 by company size), $1,200 is a year at $100 or twenty years at $5, and nothing in the payment says which.
+
+Regression coverage: the `GitHubSponsorsPlatformTests` block headed "A one-time payment is dated by the latest payment", `FetchSponsorAccounts_RepeatOneTimePayment_CountsFromTheLatestPayment` end to end through a stubbed response, and `FetchSponsorAccounts_SendsTheQueryAndTheLogin`, which asserts the field is in the request the trimmed assembly sends.
+
 ## Diagnostic code conventions
 
 `docs/VerifierDiagnosticCodes.md` and `docs/BundlerDiagnosticCodes.md` are the full reference, and `SponsorCheckLog.NameFor` holds each code's short name. The layout:

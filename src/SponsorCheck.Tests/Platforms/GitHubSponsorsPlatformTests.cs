@@ -336,7 +336,10 @@ public class GitHubSponsorsPlatformTests
         }
 
         using var body = System.Text.Json.JsonDocument.Parse(capture.LastRequestBody!);
-        await Assert.That(body.RootElement.GetProperty("query").GetString()!).Contains("sponsorshipsAsMaintainer");
+        var query = body.RootElement.GetProperty("query").GetString()!;
+        await Assert.That(query).Contains("sponsorshipsAsMaintainer");
+        // What a one-time payment is dated by.
+        await Assert.That(query).Contains("tierSelectedAt");
         var variables = body.RootElement.GetProperty("variables");
         await Assert.That(variables.GetProperty("login").GetString()).IsEqualTo("alice-the-user");
         await Assert.That(variables.GetProperty("cursor").ValueKind).IsEqualTo(System.Text.Json.JsonValueKind.Null);
@@ -372,7 +375,7 @@ public class GitHubSponsorsPlatformTests
     [Test]
     public async Task IsValidAt_OneTime_WithinOneMonth_Included()
     {
-        // One-time sponsors are honoured for one month from createdAt — pairs with the OSS author
+        // One-time sponsors are honoured for one month from the payment — pairs with the OSS author
         // setting "Set minimum amount" on the GitHub Sponsors tier so a one-time payment of at least
         // the min monthly tier value buys an effective month of sponsor status.
         var entry = new GitHubSponsorsPlatform.SponsorshipEntry(
@@ -409,6 +412,156 @@ public class GitHubSponsorsPlatformTests
             CreatedAt: createdAt,
             IsPrivate: false);
         await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, createdAt + GitHubSponsorsPlatform.OneTimeWindow)).IsTrue();
+    }
+
+    // --- A one-time payment is dated by the latest payment ---
+
+    static GitHubSponsorsPlatform.SponsorshipEntry OneTime(DateTime createdAt, DateTime? tierSelectedAt = null) =>
+        new(
+            Login: "carol",
+            IsOneTimePayment: true,
+            IsActive: false,
+            CreatedAt: createdAt,
+            IsPrivate: false,
+            TierSelectedAt: tierSelectedAt);
+
+    [Test]
+    public async Task IsValidAt_OneTime_RepeatPayment_DatedByTheLatestPayment()
+    {
+        // A sponsor who pays again keeps the same sponsorship: createdAt stays at the first payment
+        // and tierSelectedAt moves to the latest. Dated by createdAt, this sponsor would have been
+        // dropped four years ago.
+        var entry = OneTime(
+            new(2022, 6, 24, 0, 0, 0, DateTimeKind.Utc),
+            tierSelectedAt: new(2026, 5, 15, 0, 0, 0, DateTimeKind.Utc));
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 16, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
+    }
+
+    [Test]
+    public async Task PaidAt_TierSelectedJustBeforeCreation_IsTheCreationTime()
+    {
+        // GitHub records a first payment's tier a second before the sponsorship itself.
+        var createdAt = new DateTime(2025, 11, 18, 20, 22, 58, DateTimeKind.Utc);
+        var entry = OneTime(createdAt, tierSelectedAt: createdAt.AddSeconds(-1));
+        await Assert.That(entry.PaidAt).IsEqualTo(createdAt);
+    }
+
+    [Test]
+    public async Task ParseResponse_ReadsTierSelectedAt()
+    {
+        var json = """
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "2022-06-24T17:49:55Z",
+                    "tierSelectedAt": "2026-06-02T18:45:38Z",
+                    "sponsorEntity": { "__typename": "User", "login": "carol" }
+                  },
+                  {
+                    "isActive": true,
+                    "isOneTimePayment": false,
+                    "createdAt": "2024-01-15T10:00:00Z",
+                    "sponsorEntity": { "__typename": "User", "login": "alice" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          }
+        }
+        """;
+        var page = GitHubSponsorsPlatform.ParseResponse(json);
+        var carol = page.UserSponsorships.Single(_ => _.Login == "carol");
+        await Assert.That(carol.TierSelectedAt).IsEqualTo(new DateTime(2026, 6, 2, 18, 45, 38, DateTimeKind.Utc));
+        await Assert.That(carol.PaidAt).IsEqualTo(new DateTime(2026, 6, 2, 18, 45, 38, DateTimeKind.Utc));
+        // Not required: an entry without it parses, and is dated, as it was before it was read.
+        var alice = page.UserSponsorships.Single(_ => _.Login == "alice");
+        await Assert.That(alice.TierSelectedAt).IsNull();
+        await Assert.That(alice.PaidAt).IsEqualTo(alice.CreatedAt);
+    }
+
+    [Test]
+    public async Task ParseResponse_RefusedTierSelectedAt_FallsBackInsteadOfFailing()
+    {
+        // tierSelectedAt only moves a one-time payment's window later. If GitHub refuses it to the
+        // viewer, the pack has to go on dating by createdAt rather than fail with SC100 for an
+        // author whose sponsor list read fine before the field was asked for.
+        var json = """
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "2026-05-15T00:00:00Z",
+                    "tierSelectedAt": null,
+                    "sponsorEntity": { "__typename": "User", "login": "carol" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          },
+          "errors": [
+            { "type": "FORBIDDEN", "path": [ "user", "sponsorshipsAsMaintainer", "nodes", 0, "tierSelectedAt" ], "message": "..." }
+          ]
+        }
+        """;
+        var page = GitHubSponsorsPlatform.ParseResponse(json);
+        var carol = page.UserSponsorships.Single();
+        await Assert.That(carol.PaidAt).IsEqualTo(new DateTime(2026, 5, 15, 0, 0, 0, DateTimeKind.Utc));
+    }
+
+    [Test]
+    public async Task FetchSponsorAccounts_RepeatOneTimePayment_CountsFromTheLatestPayment()
+    {
+        // Both first paid three years ago. erin paid again ten days ago; frank never did.
+        var firstPaid = DateTime.UtcNow.AddYears(-3);
+        var paidAgain = DateTime.UtcNow.AddDays(-10);
+        var json = $$"""
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{paidAgain:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "sponsorEntity": { "__typename": "User", "login": "erin" }
+                  },
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "sponsorEntity": { "__typename": "User", "login": "frank" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          }
+        }
+        """;
+        using var client = new HttpClient(new StubHandler(json));
+        var platform = new GitHubSponsorsPlatform(client);
+        var log = new TaskLoggingHelperFor(new StubBuildEngine());
+        var sponsors = await platform.FetchSponsorAccounts("acmecorp", token: "fake", log, Cancel.None);
+        await Assert.That(sponsors).Contains("erin");
+        await Assert.That(sponsors).DoesNotContain("frank");
     }
 
     [Test]
