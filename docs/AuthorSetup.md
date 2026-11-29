@@ -40,23 +40,11 @@ Some organizations disable classic-PAT access in their security settings. When s
 
 #### One-time sponsors
 
-GitHub Sponsors has no yearly tier, so a sponsor who wants to pay for a year up front does it as a one-time payment. A one-time GitHub sponsor is therefore bundled for **as many months as the payment would have bought at the lowest published monthly tier**, rounded down and counted in calendar months from the payment date. Against a $10 monthly tier, $10 is one month, $25 is two and $120 is a year. When a past one-time sponsor pays again, the window runs from the latest payment. After the window the entry drops out of the next pack, the same thing that happens to a monthly sponsor who stops renewing.
+One-time GitHub sponsors are bundled for **one month from the payment date**. When a past one-time sponsor pays again, the month runs from the latest payment. After that window the entry drops out of the next pack — the same behaviour a monthly sponsor gets after one billing cycle of non-renewal.
 
-Only the monthly tiers on the public sponsor profile set the rate. One-time tiers, amounts a sponsor typed in at checkout, and retired or draft tiers don't.
-
-Every one-time payment counts for at least one month. That is also what each payment gets when the profile publishes no monthly tier, since there is nothing to price it against. Set GitHub Sponsors' **"Set minimum amount"** (under [Sponsor profile → Tiers](https://github.com/sponsors)) to the **same value as the lowest monthly tier**. Otherwise a one-time sponsor gets that first month for less than a recurring sponsor pays, which is usually not the intent.
+For this to map cleanly to "an effective month of sponsor status", set GitHub Sponsors' **"Set minimum amount"** (under [Sponsor profile → Tiers](https://github.com/sponsors)) to the **same value as the lowest monthly tier**. That way any one-time sponsorship is priced at least as much as a single month at the entry tier, so the one-month bundle window is paid for. If the minimum is lower than the monthly tier, one-time sponsors get the full month of sponsor status for less than the recurring sponsors pay — usually not the intent.
 
 Recurring sponsors are bundled while their sponsorship is active and dropped as soon as it lapses, independent of this window.
-
-#### Yearly sponsors
-
-To offer yearly sponsorship on GitHub, publish a one-time tier for each monthly tier at **twelve times its price**. A payment on one of those tiers is bundled for exactly a year from the payment date.
-
-This matters most when the monthly tiers are priced by who the sponsor is. Verify charges $5, $20, $30 or $100 a month depending on company size, so its yearly tiers are $60, $240, $360 and $1,200 one-time. Without them the amount is all SponsorCheck has to go on, and it can't tell "a year at $100" from "twenty years at $5": it prices the payment at the cheapest tier, so a company paying $1,200 once would be bundled for 240 months. The tier the sponsor picks says which they meant.
-
-The match is exact. A discounted yearly tier (say $1,000 for a year at $100 a month) mirrors no monthly tier, so it is priced at the cheapest tier like any other payment. So is an amount typed in at checkout, even one that equals a yearly tier. A yearly tier never counts for longer than the same amount would otherwise, so one-time tiers meant for something else, such as a one-off "buy me a coffee", are unaffected.
-
-Renewing early starts the new year from the renewal, since GitHub keeps only the latest payment.
 
 
 ### [OpenCollective](https://opencollective.com)

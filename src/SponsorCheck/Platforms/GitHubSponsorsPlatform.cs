@@ -6,16 +6,11 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
     // sponsorshipsAsMaintainer (not the simpler `sponsors` connection) so each sponsorship exposes
     // isOneTimePayment / isActive / createdAt. activeOnly:false includes lapsed recurring sponsors
     // and one-time payments past their window; IsValidAt filters them explicitly so the one-time
-    // inclusion window is driven by SponsorCheck (see PaidMonths) rather than GitHub's own
-    // "active" definition for one-time payments.
+    // inclusion window is driven by SponsorCheck (one month from the latest payment) rather than
+    // GitHub's own "active" definition for one-time payments.
     //
-    // The tier, tierSelectedAt and the listing's tiers are what that window is sized and dated
-    // from. A one-time payment's tier is a one-time tier priced at what was paid, and isCustomAmount
-    // tells one the maintainer defined (a yearly tier, say) from an amount the sponsor typed in. A
-    // sponsor who pays again keeps the same sponsorship, so createdAt is their first payment and
-    // tierSelectedAt their latest. The listing's tiers are left at the published ones:
-    // includeUnpublished would add every custom amount a sponsor ever chose at checkout, plus
-    // retired tiers.
+    // tierSelectedAt is what dates that payment. A sponsor who pays again keeps the same
+    // sponsorship, so createdAt is their first payment and tierSelectedAt their latest.
     //
     // includePrivate stays true even though private sponsors are never bundled (IsPublic drops
     // them). Asking for them is what makes the excluded count knowable, so the pack log can tell
@@ -25,11 +20,6 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         """
         query($login: String!, $cursor: String) {
           user(login: $login) {
-            sponsorsListing {
-              tiers(first: 100) {
-                nodes { isOneTime isCustomAmount monthlyPriceInCents }
-              }
-            }
             sponsorshipsAsMaintainer(first: 100, after: $cursor, activeOnly: false, includePrivate: true) {
               pageInfo { hasNextPage endCursor }
               nodes {
@@ -37,7 +27,6 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                 isOneTimePayment
                 createdAt
                 tierSelectedAt
-                tier { isOneTime isCustomAmount monthlyPriceInCents }
                 privacyLevel
                 sponsorEntity {
                   __typename
@@ -48,11 +37,6 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
             }
           }
           organization(login: $login) {
-            sponsorsListing {
-              tiers(first: 100) {
-                nodes { isOneTime isCustomAmount monthlyPriceInCents }
-              }
-            }
             sponsorshipsAsMaintainer(first: 100, after: $cursor, activeOnly: false, includePrivate: true) {
               pageInfo { hasNextPage endCursor }
               nodes {
@@ -60,7 +44,6 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                 isOneTimePayment
                 createdAt
                 tierSelectedAt
-                tier { isOneTime isCustomAmount monthlyPriceInCents }
                 privacyLevel
                 sponsorEntity {
                   __typename
@@ -73,9 +56,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         }
         """;
 
-    // Only keeps AddMonths inside DateTime's range for an outsized payment against a small tier. A
-    // century outlasts any pack that will ever read the result, so nobody is cut short by it.
-    public const int MaxPaidMonths = 1200;
+    public static readonly TimeSpan OneTimeWindow = TimeSpan.FromDays(30);
 
     // Resolve the shared HttpClient lazily. PlatformRegistry constructs all three platforms just for
     // id→URL/name mapping on the verifier's hot path; building them must not allocate an HttpClient.
@@ -128,7 +109,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
 
             foreach (var entry in page.UserSponsorships)
             {
-                if (!IsValidAt(entry, page.UserMonthlyTiersInCents ?? [], now))
+                if (!IsValidAt(entry, now))
                 {
                     continue;
                 }
@@ -144,7 +125,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
 
             foreach (var entry in page.OrgSponsorships)
             {
-                if (!IsValidAt(entry, page.OrgMonthlyTiersInCents ?? [], now))
+                if (!IsValidAt(entry, now))
                 {
                     continue;
                 }
@@ -202,61 +183,18 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         return [.. logins];
     }
 
-    // Recurring sponsors count while their sponsorship is active. One-time sponsors count for
-    // PaidMonths from their latest payment, in calendar months rather than 30-day blocks, so a year
-    // paid up front lasts a year and not 360 days.
-    public static bool IsValidAt(SponsorshipEntry entry, IReadOnlyList<int> monthlyTiersInCents, DateTime now)
+    // Recurring sponsors count while their sponsorship is active. One-time sponsors count for one
+    // month from their latest payment — pairs with the OSS author setting GitHub's "Set minimum
+    // amount" to match their min monthly tier, so a single one-time payment of at least the tier
+    // value effectively earns one month of sponsor status.
+    public static bool IsValidAt(SponsorshipEntry entry, DateTime now)
     {
         if (entry.IsOneTimePayment)
         {
-            return entry.PaidAt.AddMonths(PaidMonths(entry, monthlyTiersInCents)) >= now;
+            return entry.PaidAt + OneTimeWindow >= now;
         }
 
         return entry.IsActive;
-    }
-
-    // GitHub Sponsors has no yearly tier, so a sponsor paying for a year up front can only do it as
-    // a one-time payment. Which tier they meant to pay at is not in the amount: with tiers priced by
-    // the sponsor's size, $1,200 is a year at $100 or twenty years at $5. Two rules, in order:
-    //
-    // 1. A payment on a one-time tier the maintainer defined, priced at exactly twelve times one of
-    //    their published monthly tiers, is that tier paid for a year. The sponsor picked it, so this
-    //    is the one case where the duration is known rather than inferred, and it is how an author
-    //    with several monthly tiers offers yearly sponsorship: a mirroring one-time tier for each.
-    // 2. Any other payment counts for as many months as it would have bought at the cheapest
-    //    published monthly tier, rounded down: $120 against a $10 tier is a year. That is the
-    //    standard a recurring sponsor is held to as well, since nothing checks which tier anyone
-    //    belongs on.
-    //
-    // Rule 1 can only shorten what rule 2 would give, never lengthen it: twelve times a tier is at
-    // least twelve times the cheapest one. So a listing that already has one-time tiers can't grow
-    // more generous because of it, whatever those tiers are for.
-    //
-    // One month is the floor, and it is also what a payment gets when there is no rate to price it
-    // against (no published monthly tier, or no tier on the sponsorship). That was the whole rule
-    // before the window scaled, and it is what the docs promise an author who sets GitHub's "Set
-    // minimum amount" to their lowest monthly tier.
-    public static int PaidMonths(SponsorshipEntry entry, IReadOnlyList<int> monthlyTiersInCents)
-    {
-        if (entry.TierPriceInCents is not { } price ||
-            monthlyTiersInCents.Count == 0)
-        {
-            return 1;
-        }
-
-        if (entry.OnMaintainerOneTimeTier &&
-            monthlyTiersInCents.Any(_ => (long) _ * 12 == price))
-        {
-            return 12;
-        }
-
-        var lowest = monthlyTiersInCents.Min();
-        if (lowest <= 0)
-        {
-            return 1;
-        }
-
-        return Math.Min(MaxPaidMonths, Math.Max(1, price / lowest));
     }
 
     async Task<string> Post(string login, string? userCursor, string? orgCursor, string? token, Cancel cancel)
@@ -344,9 +282,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         bool IsActive,
         DateTime CreatedAt,
         bool IsPrivate,
-        DateTime? TierSelectedAt = null,
-        int? TierPriceInCents = null,
-        bool OnMaintainerOneTimeTier = false)
+        DateTime? TierSelectedAt = null)
     {
         // When a one-time sponsor last paid. GitHub records the tier a second or so before the
         // sponsorship it belongs to, so the later of the two is taken rather than tierSelectedAt
@@ -363,9 +299,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         bool UserHasNextPage,
         bool OrgHasNextPage,
         string? UserEndCursor,
-        string? OrgEndCursor,
-        IReadOnlyList<int>? UserMonthlyTiersInCents = null,
-        IReadOnlyList<int>? OrgMonthlyTiersInCents = null);
+        string? OrgEndCursor);
 
     public static PageResult ParseResponse(string json)
     {
@@ -416,15 +350,14 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
             throw new MaintenanceFeeException("GitHub GraphQL: missing 'data' in response.");
         }
 
-        var (userExists, userEntries, userNext, userCursor, userTiers) = ParseConnection(data, "user");
-        var (orgExists, orgEntries, orgNext, orgCursor, orgTiers) = ParseConnection(data, "organization");
-        return new(userExists, orgExists, userEntries, orgEntries, userNext, orgNext, userCursor, orgCursor, userTiers, orgTiers);
+        var (userExists, userEntries, userNext, userCursor) = ParseConnection(data, "user");
+        var (orgExists, orgEntries, orgNext, orgCursor) = ParseConnection(data, "organization");
+        return new(userExists, orgExists, userEntries, orgEntries, userNext, orgNext, userCursor, orgCursor);
     }
 
-    // The tier, tierSelectedAt and the listing are only read to lengthen a one-time payment's
-    // window. If GitHub refuses one of them to this viewer (an error whose path runs through it,
-    // with null in its place), the pack falls back to the one-month window it used before they
-    // were read, rather than failing outright.
+    // tierSelectedAt only moves a one-time payment's window later. If GitHub refuses it to this
+    // viewer (an error whose path runs through it, with null in its place), the pack falls back to
+    // dating the payment by createdAt, as it did before the field was read, rather than failing.
     static bool IsWindowFieldError(JsonElement error)
     {
         if (!error.TryGetProperty("path", out var path) ||
@@ -436,7 +369,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         foreach (var segment in path.EnumerateArray())
         {
             if (segment.ValueKind == JsonValueKind.String &&
-                segment.GetString() is "tier" or "tierSelectedAt" or "sponsorsListing")
+                segment.GetString() is "tierSelectedAt")
             {
                 return true;
             }
@@ -530,12 +463,12 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
         return name is "user" or "organization";
     }
 
-    static (bool exists, IReadOnlyList<SponsorshipEntry> entries, bool hasNext, string? cursor, IReadOnlyList<int> monthlyTiers) ParseConnection(JsonElement data, string key)
+    static (bool exists, IReadOnlyList<SponsorshipEntry> entries, bool hasNext, string? cursor) ParseConnection(JsonElement data, string key)
     {
         if (!data.TryGetProperty(key, out var node) ||
             node.ValueKind == JsonValueKind.Null)
         {
-            return (false, [], false, null, []);
+            return (false, [], false, null);
         }
 
         var entries = new List<SponsorshipEntry>();
@@ -571,79 +504,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
             }
         }
 
-        return (true, entries, hasNext, cursor, MonthlyTiers(node));
-    }
-
-    // The prices of the monthly tiers the maintainer publishes, empty when there are none. One-time
-    // tiers and custom amounts are skipped: neither is a monthly rate the maintainer set, and the
-    // published list shouldn't hold custom amounts anyway. A tier counts only when both flags are
-    // explicitly false, so a renamed flag degrades to the one-month window instead of letting a
-    // one-time tier set the rate.
-    static IReadOnlyList<int> MonthlyTiers(JsonElement node)
-    {
-        if (!node.TryGetProperty("sponsorsListing", out var listing) ||
-            listing.ValueKind != JsonValueKind.Object ||
-            !listing.TryGetProperty("tiers", out var tiers) ||
-            tiers.ValueKind != JsonValueKind.Object ||
-            !tiers.TryGetProperty("nodes", out var nodes) ||
-            nodes.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        var prices = new List<int>();
-        foreach (var tier in nodes.EnumerateArray())
-        {
-            if (tier.ValueKind != JsonValueKind.Object ||
-                !IsFalse(tier, "isOneTime") ||
-                !IsFalse(tier, "isCustomAmount") ||
-                PriceInCents(tier) is not { } price ||
-                price <= 0)
-            {
-                continue;
-            }
-
-            prices.Add(price);
-        }
-
-        return prices;
-    }
-
-    static bool IsTrue(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) &&
-        value.ValueKind == JsonValueKind.True;
-
-    static bool IsFalse(JsonElement element, string name) =>
-        element.TryGetProperty(name, out var value) &&
-        value.ValueKind == JsonValueKind.False;
-
-    static int? PriceInCents(JsonElement tier)
-    {
-        if (tier.ValueKind == JsonValueKind.Object &&
-            tier.TryGetProperty("monthlyPriceInCents", out var price) &&
-            price.ValueKind == JsonValueKind.Number &&
-            price.TryGetInt32(out var cents))
-        {
-            return cents;
-        }
-
-        return null;
-    }
-
-    static DateTime? ParseTimestamp(JsonElement node, string name)
-    {
-        if (node.TryGetProperty(name, out var value) &&
-            value.ValueKind == JsonValueKind.String &&
-            DateTime.TryParse(
-                value.GetString(),
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-                out var when))
-        {
-            return when;
-        }
-
-        return null;
+        return (true, entries, hasNext, cursor);
     }
 
     static bool TryParseEntry(JsonElement node, out SponsorshipEntry entry)
@@ -679,19 +540,27 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null) :
                         privacy.ValueKind == JsonValueKind.String &&
                         string.Equals(privacy.GetString(), "PRIVATE", StringComparison.OrdinalIgnoreCase);
 
-        // None of these is required. A missing or unreadable tierSelectedAt dates the payment by
-        // createdAt, and a missing price leaves it worth one month, as it was before they were read.
-        // A tier counts as the maintainer's one-time tier only when both flags say so explicitly;
-        // otherwise the payment is priced like a custom amount, which is never shorter.
+        // Only moves a one-time payment's window later, so a value that is missing or unreadable
+        // leaves the entry dated by createdAt, as it was before the field was read.
         var tierSelectedAt = ParseTimestamp(node, "tierSelectedAt");
-        var hasTier = node.TryGetProperty("tier", out var tier) &&
-                      tier.ValueKind == JsonValueKind.Object;
-        var tierPrice = hasTier ? PriceInCents(tier) : null;
-        var onMaintainerOneTimeTier = hasTier &&
-                                      IsTrue(tier, "isOneTime") &&
-                                      IsFalse(tier, "isCustomAmount");
 
-        entry = new(loginValue!, isOneTime, isActive, when, isPrivate, tierSelectedAt, tierPrice, onMaintainerOneTimeTier);
+        entry = new(loginValue!, isOneTime, isActive, when, isPrivate, tierSelectedAt);
         return true;
+    }
+
+    static DateTime? ParseTimestamp(JsonElement node, string name)
+    {
+        if (node.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String &&
+            DateTime.TryParse(
+                value.GetString(),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                out var when))
+        {
+            return when;
+        }
+
+        return null;
     }
 }
