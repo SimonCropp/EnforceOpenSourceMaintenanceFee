@@ -7,6 +7,7 @@
          together without SponsorListOverride, they ask the platform once between them. -->
     <PackageReference Include="SponsorCheck" Version="$(SponsorCheckVersion)"
                       PrivateAssets="all"
-                      GitHubSponsorsAccount="acmecorp" />
+                      GitHubSponsorsAccount="acmecorp"
+                      GitHubSponsorsYearlyPrices="$(FixtureYearlyPrices)" />
   </ItemGroup>
 </Project>

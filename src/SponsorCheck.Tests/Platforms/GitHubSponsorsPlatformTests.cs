@@ -340,6 +340,8 @@ public class GitHubSponsorsPlatformTests
         await Assert.That(query).Contains("sponsorshipsAsMaintainer");
         // What a one-time payment is dated by.
         await Assert.That(query).Contains("tierSelectedAt");
+        // What it paid, which decides whether it is a declared yearly price.
+        await Assert.That(query).Contains("tier { monthlyPriceInCents }");
         var variables = body.RootElement.GetProperty("variables");
         await Assert.That(variables.GetProperty("login").GetString()).IsEqualTo("alice-the-user");
         await Assert.That(variables.GetProperty("cursor").ValueKind).IsEqualTo(System.Text.Json.JsonValueKind.Null);
@@ -562,6 +564,223 @@ public class GitHubSponsorsPlatformTests
         var sponsors = await platform.FetchSponsorAccounts("acmecorp", token: "fake", log, Cancel.None);
         await Assert.That(sponsors).Contains("erin");
         await Assert.That(sponsors).DoesNotContain("frank");
+    }
+
+    // --- Declared yearly prices ---
+    //
+    // GitHub Sponsors has no yearly tier, so a year paid up front is a one-time payment. It counts
+    // for a year only when the author listed its amount in GitHubSponsorsYearlyPrices; nothing is
+    // inferred from an amount that isn't listed. The prices here are Verify's monthly tiers ($5,
+    // $20, $30, $100 by company size) times twelve.
+
+    static GitHubYearlyPrices VerifyYearlyPrices()
+    {
+        GitHubYearlyPrices.TryParse("60;240;360;1200", out var prices, out _);
+        return prices;
+    }
+
+    static GitHubSponsorsPlatform.SponsorshipEntry Paid(DateTime paidAt, int? priceInCents, bool oneTime = true) =>
+        new(
+            Login: "carol",
+            IsOneTimePayment: oneTime,
+            IsActive: !oneTime,
+            CreatedAt: paidAt,
+            IsPrivate: false,
+            TierSelectedAt: paidAt,
+            TierPriceInCents: priceInCents);
+
+    [Test]
+    [Arguments(6000)]
+    [Arguments(24000)]
+    [Arguments(36000)]
+    [Arguments(120000)]
+    public async Task IsValidAt_DeclaredYearlyPrice_LastsTheCalendarYear(int priceInCents)
+    {
+        var entry = Paid(new(2025, 12, 1, 0, 0, 0, DateTimeKind.Utc), priceInCents);
+        var prices = VerifyYearlyPrices();
+        await Assert.That(GitHubSponsorsPlatform.PaysForAYear(entry, prices)).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, prices, new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, prices, new(2026, 12, 1, 0, 0, 1, DateTimeKind.Utc))).IsFalse();
+    }
+
+    [Test]
+    [Arguments(500)]
+    [Arguments(12000)]
+    [Arguments(100000)]
+    [Arguments(240000)]
+    public async Task IsValidAt_UndeclaredAmount_IsOneMonthHoweverLarge(int priceInCents)
+    {
+        // $2,400 could be two years at $100 or forty at $5. It isn't on the list, so it is a month.
+        var paidAt = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var entry = Paid(paidAt, priceInCents);
+        var prices = VerifyYearlyPrices();
+        await Assert.That(GitHubSponsorsPlatform.PaysForAYear(entry, prices)).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, prices, paidAt + GitHubSponsorsPlatform.OneTimeWindow)).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, prices, paidAt + GitHubSponsorsPlatform.OneTimeWindow + TimeSpan.FromSeconds(1))).IsFalse();
+    }
+
+    [Test]
+    public async Task IsValidAt_NoPricesDeclared_EveryOneTimePaymentIsOneMonth()
+    {
+        var paidAt = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var entry = Paid(paidAt, 120000);
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, GitHubYearlyPrices.None, paidAt.AddDays(31))).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, paidAt.AddDays(31))).IsFalse();
+    }
+
+    [Test]
+    public async Task IsValidAt_NoTierOnTheSponsorship_IsOneMonth()
+    {
+        var paidAt = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        var entry = Paid(paidAt, null);
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, VerifyYearlyPrices(), paidAt.AddDays(31))).IsFalse();
+    }
+
+    [Test]
+    public async Task PaysForAYear_RecurringTierAtADeclaredPrice_IsNot()
+    {
+        // A $60-a-month tier is paid monthly and counts while it is active, like any other.
+        var entry = Paid(new(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc), 6000, oneTime: false);
+        await Assert.That(GitHubSponsorsPlatform.PaysForAYear(entry, VerifyYearlyPrices())).IsFalse();
+    }
+
+    [Test]
+    public async Task ParseResponse_ReadsTheTierPrice()
+    {
+        var json = """
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "2026-06-02T18:45:38Z",
+                    "tier": { "monthlyPriceInCents": 24000 },
+                    "sponsorEntity": { "__typename": "User", "login": "carol" }
+                  },
+                  {
+                    "isActive": true,
+                    "isOneTimePayment": false,
+                    "createdAt": "2024-01-15T10:00:00Z",
+                    "sponsorEntity": { "__typename": "User", "login": "alice" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          }
+        }
+        """;
+        var page = GitHubSponsorsPlatform.ParseResponse(json);
+        await Assert.That(page.UserSponsorships.Single(_ => _.Login == "carol").TierPriceInCents).IsEqualTo(24000);
+        await Assert.That(page.UserSponsorships.Single(_ => _.Login == "alice").TierPriceInCents).IsNull();
+    }
+
+    [Test]
+    public async Task ParseResponse_RefusedTier_FallsBackInsteadOfFailing()
+    {
+        // The tier only lengthens a one-time payment's window. If GitHub refuses it to the viewer,
+        // the pack has to go on with one month rather than fail with SC100.
+        var json = """
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "2026-05-15T00:00:00Z",
+                    "tier": null,
+                    "sponsorEntity": { "__typename": "User", "login": "carol" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          },
+          "errors": [
+            { "type": "FORBIDDEN", "path": [ "user", "sponsorshipsAsMaintainer", "nodes", 0, "tier" ], "message": "..." }
+          ]
+        }
+        """;
+        var carol = GitHubSponsorsPlatform.ParseResponse(json).UserSponsorships.Single();
+        await Assert.That(carol.TierPriceInCents).IsNull();
+        await Assert.That(GitHubSponsorsPlatform.PaysForAYear(carol, VerifyYearlyPrices())).IsFalse();
+    }
+
+    [Test]
+    public async Task FetchSponsorAccounts_DeclaredYearlyPrice_CountsForTheYearAndNoLonger()
+    {
+        // All paid six months ago. erin picked the $240 yearly tier and dave typed $240 in as a
+        // custom amount: both paid a declared price, so both are in their year. frank paid $1,000,
+        // which is no declared price, so his month is long gone. grace paid $240 thirteen months ago.
+        var sixMonthsAgo = DateTime.UtcNow.AddMonths(-6);
+        var thirteenMonthsAgo = DateTime.UtcNow.AddMonths(-13);
+        var json = $$"""
+        {
+          "data": {
+            "user": {
+              "sponsorshipsAsMaintainer": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tier": { "monthlyPriceInCents": 24000 },
+                    "sponsorEntity": { "__typename": "User", "login": "erin" }
+                  },
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tier": { "monthlyPriceInCents": 24000 },
+                    "sponsorEntity": { "__typename": "Organization", "login": "dave" }
+                  },
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{sixMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tier": { "monthlyPriceInCents": 100000 },
+                    "sponsorEntity": { "__typename": "User", "login": "frank" }
+                  },
+                  {
+                    "isActive": false,
+                    "isOneTimePayment": true,
+                    "createdAt": "{{thirteenMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{thirteenMonthsAgo:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tier": { "monthlyPriceInCents": 24000 },
+                    "sponsorEntity": { "__typename": "User", "login": "grace" }
+                  }
+                ]
+              }
+            },
+            "organization": null
+          }
+        }
+        """;
+        using var client = new HttpClient(new StubHandler(json));
+        var platform = new GitHubSponsorsPlatform(client, VerifyYearlyPrices());
+        var engine = new StubBuildEngine();
+        var log = new TaskLoggingHelperFor(engine);
+        var sponsors = await platform.FetchSponsorAccounts("VerifyTests", token: "fake", log, Cancel.None);
+        await Assert.That(sponsors).IsEquivalentTo(["erin", "dave"]);
+        await Assert.That(engine.Messages.Select(_ => _.Message))
+            .Contains("GitHub Sponsors: 2 of them paid one of the yearly prices (GitHubSponsorsYearlyPrices='60;240;360;1200') and count for a year from that payment.");
+
+        // The same response without declared prices: every one of them is past its month.
+        using var plainClient = new HttpClient(new StubHandler(json));
+        var plain = await new GitHubSponsorsPlatform(plainClient)
+            .FetchSponsorAccounts("VerifyTests", token: "fake", new TaskLoggingHelperFor(new StubBuildEngine()), Cancel.None);
+        await Assert.That(plain).IsEmpty();
     }
 
     [Test]

@@ -33,6 +33,10 @@ public sealed class BundleSponsorListTask :
     public string PrivateSponsorMaxTermMonthsFromRef { get; set; } = "";
     public string PrivateSponsorMaxTermMonthsFromVer { get; set; } = "";
 
+    // The one-time GitHub Sponsors amounts that buy a year of sponsorship (GitHubYearlyPrices).
+    public string GitHubSponsorsYearlyPricesFromRef { get; set; } = "";
+    public string GitHubSponsorsYearlyPricesFromVer { get; set; } = "";
+
     public string NoLicenseSpecifiedSeverityOverrideFromRef { get; set; } = "";
     public string NoLicenseSpecifiedSeverityOverrideFromVer { get; set; } = "";
     public string LicenseIgnoredSeverityOverrideFromRef { get; set; } = "";
@@ -120,6 +124,11 @@ public sealed class BundleSponsorListTask :
                 return false;
             }
 
+            if (!TryResolveGitHubYearlyPrices(out var yearlyPrices))
+            {
+                return false;
+            }
+
             if (!TryResolveSeverityOverrides(out var severityOverrides))
             {
                 return false;
@@ -154,7 +163,7 @@ public sealed class BundleSponsorListTask :
             IReadOnlyList<SponsorEntry>? entries;
             if (string.IsNullOrWhiteSpace(OverrideListPath))
             {
-                entries = FetchFromPlatformsAsync(enabled).GetAwaiter().GetResult();
+                entries = FetchFromPlatformsAsync(enabled, yearlyPrices).GetAwaiter().GetResult();
             }
             else
             {
@@ -331,6 +340,26 @@ public sealed class BundleSponsorListTask :
         return true;
     }
 
+    // Failing the pack is deliberate: a list that is silently ignored would pack cleanly and then
+    // drop every yearly sponsor a month after they paid.
+    bool TryResolveGitHubYearlyPrices(out GitHubYearlyPrices result)
+    {
+        var raw = PackageMetadataMerger.Merge(
+            GitHubYearlyPrices.AuthorMetadataName,
+            GitHubSponsorsYearlyPricesFromRef,
+            GitHubSponsorsYearlyPricesFromVer);
+        if (GitHubYearlyPrices.TryParse(raw, out result, out var invalid))
+        {
+            return true;
+        }
+
+        SponsorCheckLog.Error(
+            Log,
+            "SC110",
+            $"SponsorCheck: {GitHubYearlyPrices.AuthorMetadataName}='{raw}' contains '{invalid}', which is not a positive whole number of dollars. List each yearly price in whole dollars, separated by ';' (e.g. 60;240;1200).");
+        return false;
+    }
+
     // Validate @(SponsorExemption) items: non-empty Name (ItemSpec), non-empty Message, a positive
     // integer MaxTermMonths when supplied, and no duplicate names. Names are compared
     // case-insensitively because the verifier's lookup is case-insensitive too. The result
@@ -443,13 +472,13 @@ public sealed class BundleSponsorListTask :
         return normalized;
     }
 
-    async Task<IReadOnlyList<SponsorEntry>> FetchFromPlatformsAsync(Dictionary<string, string> enabled)
+    async Task<IReadOnlyList<SponsorEntry>> FetchFromPlatformsAsync(Dictionary<string, string> enabled, GitHubYearlyPrices yearlyPrices)
     {
         var shared = SharedFetchResult.FromItems(SharedFetch);
         var results = new List<SponsorEntry>();
         foreach (var pair in enabled)
         {
-            var platform = PlatformRegistry.Get(pair.Key);
+            var platform = SponsorFetch.Configure(PlatformRegistry.Get(pair.Key), yearlyPrices);
             var tokens = TokensFor(pair.Key);
             var accounts = FromSharedFetch(shared, platform, pair.Value, tokens);
             accounts ??= await SponsorFetch.WithCandidateTokens(platform, pair.Value, tokens, Log)
@@ -467,7 +496,8 @@ public sealed class BundleSponsorListTask :
     }
 
     // The fetch SponsorCheck.targets ran once for the build, if it is this project's own: the same
-    // platform and account, asked with the credentials this project would have used. Null sends
+    // platform and account, asked with the credentials this project would have used and, for GitHub
+    // Sponsors, with the same yearly prices. Null sends
     // the project to its own fetch, which is what it does when nothing was shared at all, so a
     // result that does not match costs a call and never changes what is bundled.
     //
@@ -480,14 +510,20 @@ public sealed class BundleSponsorListTask :
         IReadOnlyList<TokenCandidate> tokens)
     {
         var credentials = SharedFetchResult.Fingerprint(tokens);
-        var result = shared.FirstOrDefault(_ => _.IsFor(platform.Id, ownerAccount, credentials));
+        var yearlyPrices = SharedFetchResult.YearlyPricesOf(platform);
+        var result = shared.FirstOrDefault(_ => _.IsFor(platform.Id, ownerAccount, credentials, yearlyPrices));
         if (result == null)
         {
             // Said out loud because nothing else shows it: the pack succeeds either way, and the
             // only symptom is a fetch per project where one was expected.
-            if (shared.Any(_ => _.IsFor(platform.Id, ownerAccount, _.Credentials)))
+            var forAccount = shared.Where(_ => _.IsForAccount(platform.Id, ownerAccount)).ToList();
+            if (forAccount.Any(_ => _.Credentials != credentials))
             {
                 Log.LogMessage(MessageImportance.Low, $"SponsorCheck: the {platform.Id} sponsor list of '{ownerAccount}' fetched once for this build was fetched with other credentials than this project's, so the project fetches its own.");
+            }
+            else if (forAccount.Count > 0)
+            {
+                Log.LogMessage(MessageImportance.Low, $"SponsorCheck: the {platform.Id} sponsor list of '{ownerAccount}' fetched once for this build was fetched with other {GitHubYearlyPrices.AuthorMetadataName} than this project's, so the project fetches its own.");
             }
 
             return null;

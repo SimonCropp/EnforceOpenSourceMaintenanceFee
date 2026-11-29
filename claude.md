@@ -189,13 +189,17 @@ Regression coverage: `GitHubSponsorsPlatformTests.FetchSponsorAccounts_ExcludesP
 
 ## One-time GitHub payments
 
-A one-time GitHub sponsor counts for `GitHubSponsorsPlatform.OneTimeWindow` from `SponsorshipEntry.PaidAt`.
+A one-time GitHub sponsor counts for `GitHubSponsorsPlatform.OneTimeWindow` from `SponsorshipEntry.PaidAt`, or for a calendar year when the amount is one the author declared with `GitHubSponsorsYearlyPrices` (`GitHubYearlyPrices`, `PaysForAYear`).
 
 - **A payment is dated by `tierSelectedAt`, not `createdAt`.** A sponsor who pays again keeps the same sponsorship (one per login, checked against a live account), so `createdAt` is their first payment and `tierSelectedAt` their latest. `PaidAt` takes the later of the two because GitHub records a first payment's tier about a second before the sponsorship itself.
-- **The field degrades to the old rule.** A missing `tierSelectedAt`, or an error whose path runs through it (`IsWindowFieldError`, which keeps it from being fatal), leaves the payment dated by `createdAt`, which is what the bundler did before it read the field. It only moves a window later, so losing it must never fail a pack that used to succeed.
-- **A payment's duration is never inferred from its amount.** That was tried, as the amount over the lowest published monthly tier, and dropped: when tiers are priced by the sponsor's size (Verify's $5/$20/$30/$100 by company size), $1,200 is a year at $100 or twenty years at $5, and nothing in the payment says which.
+- **A payment's duration is never inferred from its amount.** That was tried, as the amount over the lowest published monthly tier and then as "a one-time tier at exactly 12× a monthly tier", and dropped: when tiers are priced by the sponsor's size (Verify's $5/$20/$30/$100 by company size), $1,200 is a year at $100 or twenty years at $5, nothing in the payment says which, and a $60 "thank you" tier on a $5 project would silently have become a year. Only the author's list says a payment is a year.
+- **The list matches the amount, not the tier.** `tier.monthlyPriceInCents` on a one-time sponsorship is the amount paid, whether the sponsor picked a tier or typed a custom amount, and GitHub has not let a profile turn custom amounts off since October 2022. So no tier flags are read and the listing's tiers are not fetched. Only a one-time payment can match; a recurring tier at a listed price counts while active, like any other.
+- **`;` is the separator on purpose.** `1,200` then fails with SC110 instead of reading as $1 and $200. Each price is `NumberStyles.None`, at least $1; empty entries are skipped. `GitHubYearlyPrices.ToString()` is the canonical form (ascending, deduped).
+- **It is part of the shared fetch's key.** The list decides which one-time sponsors are in the result, so `_SponsorCheck_FetchSponsorList` is passed `_SponsorCheck_FetchGitHubYearlyPrices` (the unmerged value, like the accounts), the result records the canonical list it ran with (`SharedFetchResult.YearlyPrices`, read off the platform by `YearlyPricesOf` so it can't drift), and the bundler takes a result only for the same list. `FetchSponsorListTask` skips GitHub when the list doesn't parse, because the bundler fails with SC110 before it would look. `PlatformRegistry`'s shared GitHub instance carries no list; `SponsorFetch.Configure` makes one that does.
+- **The fields degrade to the old rule.** A missing `tierSelectedAt` or `tier`, or an error whose path runs through either (`IsWindowFieldError`, which keeps it from being fatal), leaves the payment worth one month from `createdAt`, which is what the bundler did before it read them. They only move or lengthen a window, so losing them must never fail a pack that used to succeed.
+- **Only the latest payment is visible.** A yearly sponsor who later pays a smaller one-time amount drops to that payment's month. GitHub's data model, not something SponsorCheck can fix; the author docs say so.
 
-Regression coverage: the `GitHubSponsorsPlatformTests` block headed "A one-time payment is dated by the latest payment", `FetchSponsorAccounts_RepeatOneTimePayment_CountsFromTheLatestPayment` end to end through a stubbed response, and `FetchSponsorAccounts_SendsTheQueryAndTheLogin`, which asserts the field is in the request the trimmed assembly sends.
+Regression coverage: the `GitHubSponsorsPlatformTests` blocks headed "A one-time payment is dated by the latest payment" and "Declared yearly prices" (fixed clock), `FetchSponsorAccounts_RepeatOneTimePayment_CountsFromTheLatestPayment` and `FetchSponsorAccounts_DeclaredYearlyPrice_CountsForTheYearAndNoLonger` end to end through a stubbed response, `FetchSponsorAccounts_SendsTheQueryAndTheLogin` (the fields are in the request the trimmed assembly sends), `GitHubYearlyPricesTests`, `BundleSponsorListTaskTests.SharedFetch_*YearlyPrices*` and `GitHubYearlyPrices_Invalid_FailsWithSC110`, and `AuthorPackTests.SharedFetch_YearlyPrices_ReachTheCallAndTheBundler` / `YearlyPrices_ThatDoNotParse_FailThePackWithSC110`, which pack the `_Shared/SharedFetch` solution with the list set through `FixtureYearlyPrices` (escaped as `%3B` on the command line).
 
 ## Diagnostic code conventions
 
@@ -219,6 +223,7 @@ Regression coverage: the `GitHubSponsorsPlatformTests` block headed "A one-time 
   - SC107: credential rejected by the platform (`InvalidCredentialException`).
   - SC108: rate limit exhausted (`RateLimitedException`).
   - SC109: invalid `PrivateSponsorMaxTermMonths`.
+  - SC110: invalid `GitHubSponsorsYearlyPrices`.
 
   SC100/SC102/SC107/SC108 can come from the shared fetch. `SharedFetchFailure` keeps the exception's kind so that each project reports the code its own fetch would have raised (see "The platform fetch is shared across a build").
 

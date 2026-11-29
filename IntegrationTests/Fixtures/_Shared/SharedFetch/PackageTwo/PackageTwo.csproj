@@ -6,6 +6,7 @@
     <!-- See PackageOne.csproj. -->
     <PackageReference Include="SponsorCheck" Version="$(SponsorCheckVersion)"
                       PrivateAssets="all"
-                      GitHubSponsorsAccount="acmecorp" />
+                      GitHubSponsorsAccount="acmecorp"
+                      GitHubSponsorsYearlyPrices="$(FixtureYearlyPrices)" />
   </ItemGroup>
 </Project>

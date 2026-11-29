@@ -1449,6 +1449,78 @@ public class BundleSponsorListTaskTests
     }
 
     [Test]
+    public async Task SharedFetch_WithTheSameYearlyPrices_IsTaken()
+    {
+        // Written in another order and spacing, but the same list.
+        using var dir = new TempDirectory();
+        var engine = new StubBuildEngine();
+        var shared = new SharedFetchResult("GitHubSponsors", "acmecorp", CredentialsOf("the-token"), ["alice"], YearlyPrices: "60;240");
+        var task = SharedFetchTask(dir, engine, "the-token", shared);
+        task.GitHubSponsorsYearlyPricesFromRef = "240; 60";
+
+        await Assert.That(task.Execute()).IsTrue();
+
+        var lines = await File.ReadAllLinesAsync(task.OutputHashListPath);
+        await Assert.That(lines).IsEquivalentTo([SponsorHasher.Hash("GitHubSponsors", "alice")]);
+    }
+
+    [Test]
+    [Arguments("", "60;240")]
+    [Arguments("60;240", "")]
+    [Arguments("60;240", "60")]
+    public async Task SharedFetch_FetchedWithOtherYearlyPrices_IsSetAside(string sharedPrices, string projectPrices)
+    {
+        // The prices decide which one-time sponsors are in the list, so a list fetched with other
+        // prices is someone else's answer. The project's own fetch here has no token: SC102.
+        using var dir = new TempDirectory();
+        var engine = new StubBuildEngine();
+        var shared = new SharedFetchResult("GitHubSponsors", "acmecorp", SharedFetchResult.Fingerprint([]), ["alice"], YearlyPrices: sharedPrices);
+        var task = SharedFetchTask(dir, engine, "", shared);
+        task.GitHubSponsorsYearlyPricesFromRef = projectPrices;
+
+        await Assert.That(task.Execute()).IsFalse();
+
+        await Assert.That(engine.Errors).HasSingleItem();
+        await Assert.That(engine.Errors[0].Code).IsEqualTo("SC102");
+        await Assert.That(engine.Messages.Select(_ => _.Message))
+            .Contains("SponsorCheck: the GitHubSponsors sponsor list of 'acmecorp' fetched once for this build was fetched with other GitHubSponsorsYearlyPrices than this project's, so the project fetches its own.");
+    }
+
+    [Test]
+    [Arguments("1,200", "1,200")]
+    [Arguments("60;$240", "$240")]
+    [Arguments("60;0", "0")]
+    [Arguments("60.00", "60.00")]
+    public async Task GitHubYearlyPrices_Invalid_FailsWithSC110(string value, string invalid)
+    {
+        using var dir = new TempDirectory();
+        var engine = new StubBuildEngine();
+        var task = SharedFetchTask(dir, engine, "the-token");
+        task.GitHubSponsorsYearlyPricesFromVer = value;
+
+        await Assert.That(task.Execute()).IsFalse();
+
+        await Assert.That(engine.Errors).HasSingleItem();
+        await Assert.That(engine.Errors[0].Code).IsEqualTo("SC110");
+        await Assert.That(engine.Errors[0].Message)
+            .Contains($"SponsorCheck: GitHubSponsorsYearlyPrices='{value}' contains '{invalid}', which is not a positive whole number of dollars.");
+    }
+
+    [Test]
+    public async Task GitHubYearlyPrices_OnBothReferenceAndVersion_FailsTheMerge()
+    {
+        using var dir = new TempDirectory();
+        var engine = new StubBuildEngine();
+        var task = SharedFetchTask(dir, engine, "the-token");
+        task.GitHubSponsorsYearlyPricesFromRef = "60";
+        task.GitHubSponsorsYearlyPricesFromVer = "60";
+
+        await Assert.That(task.Execute()).IsFalse();
+
+        await Assert.That(engine.Errors[0].Message).Contains("GitHubSponsorsYearlyPrices: set on both PackageReference");
+    }
+
+    [Test]
     public async Task SharedFetch_IsNotConsultedForAnOverrideList()
     {
         // An override list is the author's explicit answer. A shared result for the same account

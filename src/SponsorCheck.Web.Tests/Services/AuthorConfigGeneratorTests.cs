@@ -259,6 +259,44 @@ public class AuthorConfigGeneratorTests
     }
 
     [Test]
+    public async Task GitHubYearlyPrices_EmittedInCanonicalForm()
+    {
+        var model = BaseModel();
+        Enable(model, PlatformKind.GitHub, "acmecorp");
+        model.GitHubYearlyPrices = " 1200; 60;240;60;";
+        var output = AuthorConfigGenerator.Generate(model);
+        await Assert.That(output.Reference).Contains("GitHubSponsorsYearlyPrices=\"60;240;1200\"");
+    }
+
+    [Test]
+    [Arguments("")]
+    [Arguments(";")]
+    [Arguments("1,200")]
+    [Arguments("$60")]
+    [Arguments("0")]
+    public async Task GitHubYearlyPrices_NotEmitted(string value)
+    {
+        // Blank means every one-time payment is a month. A list the bundler would reject with SC110
+        // is dropped rather than written out.
+        var model = BaseModel();
+        Enable(model, PlatformKind.GitHub, "acmecorp");
+        model.GitHubYearlyPrices = value;
+        var output = AuthorConfigGenerator.Generate(model);
+        await Assert.That(output.Reference).DoesNotContain("GitHubSponsorsYearlyPrices");
+    }
+
+    [Test]
+    public async Task GitHubYearlyPrices_NotEmittedWithoutGitHubSponsors()
+    {
+        var model = BaseModel();
+        Enable(model, PlatformKind.Polar, "acme");
+        model.GitHubYearlyPrices = "60";
+        await Assert.That(model.OffersGitHubYearlyPrices).IsFalse();
+        var output = AuthorConfigGenerator.Generate(model);
+        await Assert.That(output.Reference).DoesNotContain("GitHubSponsorsYearlyPrices");
+    }
+
+    [Test]
     public async Task ReleaseNotesLinkThePackageWizard()
     {
         var model = BaseModel();

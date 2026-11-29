@@ -19,6 +19,11 @@ public sealed class FetchSponsorListTask :
     public string OpenCollectiveAccount { get; set; } = "";
     public string PolarAccount { get; set; } = "";
 
+    // The unmerged GitHubSponsorsYearlyPrices, like the accounts. A list that does not parse fails
+    // the bundler with SC110 before it looks at a shared result, so the GitHub fetch is skipped
+    // rather than spent on a pack that is going to fail.
+    public string GitHubSponsorsYearlyPrices { get; set; } = "";
+
     public string GitHubToken { get; set; } = "";
     public string OpenCollectiveToken { get; set; } = "";
     public string PolarToken { get; set; } = "";
@@ -46,6 +51,17 @@ public sealed class FetchSponsorListTask :
 
             var owner = account.Trim();
             var platform = PlatformRegistry.Get(platformId);
+            if (platform is GitHubSponsorsPlatform)
+            {
+                if (!GitHubYearlyPrices.TryParse(GitHubSponsorsYearlyPrices, out var yearlyPrices, out _))
+                {
+                    Log.LogMessage(MessageImportance.Low, $"SponsorCheck: {GitHubYearlyPrices.AuthorMetadataName}='{GitHubSponsorsYearlyPrices}' does not parse, so the {platform.Id} sponsor list is not fetched for the build; each project reports it.");
+                    return;
+                }
+
+                platform = SponsorFetch.Configure(platform, yearlyPrices);
+            }
+
             var tokens = BundleSponsorListTask.ResolveTokens(platformId, explicitToken, userSecrets);
             Log.LogMessage(MessageImportance.Low, $"SponsorCheck: fetching the {platform.Id} sponsor list of '{owner}' once for this build.");
             var result = SharedFetchResult.Run(platform, owner, tokens, Log).GetAwaiter().GetResult();

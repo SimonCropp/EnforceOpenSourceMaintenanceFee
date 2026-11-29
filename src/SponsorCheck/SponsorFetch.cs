@@ -2,6 +2,14 @@
 // whole build, and BundleSponsorListTask, for a project that has no shared result it can use.
 public static class SponsorFetch
 {
+    // The platform to fetch from, set up with what decides which of its sponsors count. Only GitHub
+    // Sponsors has such a setting, and the shared instance in PlatformRegistry carries none, so an
+    // author who declared yearly prices gets an instance of their own.
+    public static ISponsorshipPlatform Configure(ISponsorshipPlatform platform, GitHubYearlyPrices yearlyPrices) =>
+        platform is GitHubSponsorsPlatform && !yearlyPrices.IsEmpty
+            ? new GitHubSponsorsPlatform(yearlyPrices: yearlyPrices)
+            : platform;
+
     // Tries each candidate token in turn (explicit MSBuild property first, then user-secret) so
     // that a stale env-var-promoted property doesn't shadow a working user-secret token — the
     // common shape when the env var was set up before a scope was added and the user has since

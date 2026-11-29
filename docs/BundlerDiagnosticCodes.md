@@ -107,3 +107,12 @@ Every emitted message is prefixed with the code's short **Name** (e.g. `Platform
 - **Meaning:** The `PrivateSponsorMaxTermMonths` metadatum on the SponsorCheck reference is not a positive whole number of months. It caps how far ahead a consumer may set `SponsorshipPrivateUntil` when attesting to a private or incognito sponsorship — see [Private and incognito sponsors](AuthorSetup.md#private-and-incognito-sponsors). Leave it unset for the default of 12 months. Parsed with `NumberStyles.None`, the same rule as `MaxTermMonths` on a `<SponsorExemption>`, so `+6`, `6.0` and hex are rejected rather than quietly reinterpreted. Failing the pack is deliberate: the value is baked into the generated verifier, so a silently ignored one would ship a cap the author did not choose.
 - **Syntax:** `SponsorCheck: PrivateSponsorMaxTermMonths='{value}' is not a positive whole number of months.`
 - **Example:** `SponsorCheck: PrivateSponsorMaxTermMonths='six' is not a positive whole number of months.`
+
+
+### SC110
+
+- **Name:** Invalid GitHubSponsorsYearlyPrices
+- **Level**: Error
+- **Meaning:** The `GitHubSponsorsYearlyPrices` metadatum on the SponsorCheck reference holds a price that is not a positive whole number of dollars. It lists the one-time GitHub Sponsors amounts that buy a year of sponsorship — see [Yearly sponsors](AuthorSetup.md#yearly-sponsors). Prices are separated by `;` and each is parsed with `NumberStyles.None`, so `1,200`, `$60`, `60.00` and `+60` are rejected rather than reinterpreted; with a comma separator, `1,200` would have read as $1 and $200. Failing the pack is deliberate: an ignored list would pack cleanly and then drop every yearly sponsor a month after they paid.
+- **Syntax:** `SponsorCheck: GitHubSponsorsYearlyPrices='{value}' contains '{price}', which is not a positive whole number of dollars. List each yearly price in whole dollars, separated by ';' (e.g. 60;240;1200).`
+- **Example:** `SponsorCheck: GitHubSponsorsYearlyPrices='60;240;1,200' contains '1,200', which is not a positive whole number of dollars. List each yearly price in whole dollars, separated by ';' (e.g. 60;240;1200).`
