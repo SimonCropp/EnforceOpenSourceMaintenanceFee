@@ -71,5 +71,5 @@ public sealed class GitHubYearlyPrices
 
     // The canonical form. The shared fetch is keyed on it, so "1200;60" and "60; 1200" share one.
     public override string ToString() =>
-        string.Join(";", dollars.Select(_ => _.ToString(CultureInfo.InvariantCulture)));
+        string.Join(';', dollars.Select(_ => _.ToString(CultureInfo.InvariantCulture)));
 }

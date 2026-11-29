@@ -87,9 +87,13 @@ public static class AuthorConfigGenerator
             attributes.Add(("PrivateSponsorMaxTermMonths", privateMonths.ToString(CultureInfo.InvariantCulture)));
         }
 
-        if (model.OffersGitHubYearlyPrices && model.ParsedGitHubYearlyPrices is { } yearlyPrices)
+        if (model is
+            {
+                OffersGitHubYearlyPrices: true,
+                ParsedGitHubYearlyPrices: { } yearlyPrices
+            })
         {
-            attributes.Add((AuthorModel.GitHubYearlyPricesMetadata, string.Join(";", yearlyPrices.Select(_ => _.ToString(CultureInfo.InvariantCulture)))));
+            attributes.Add((AuthorModel.GitHubYearlyPricesMetadata, string.Join(';', yearlyPrices.Select(_ => _.ToString(CultureInfo.InvariantCulture)))));
         }
 
         return attributes;

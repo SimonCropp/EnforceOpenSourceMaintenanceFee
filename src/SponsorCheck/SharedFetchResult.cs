@@ -71,7 +71,7 @@ public sealed record SharedFetchResult(
         }
 
         using var sha = SHA256.Create();
-        var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\n", tokens.Select(_ => _.Value))));
+        var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join('\n', tokens.Select(_ => _.Value))));
         return Convert.ToHexStringLower(digest, 0, 8);
     }
 

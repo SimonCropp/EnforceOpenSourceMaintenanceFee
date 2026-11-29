@@ -181,7 +181,7 @@ public class VerifySponsorshipTask :
             return true;
         }
 
-        var problems = string.Join(" ", invalid.Select(_ => $"{_.Property}='{_.Value}' is not a log level."));
+        var problems = string.Join(' ', invalid.Select(_ => $"{_.Property}='{_.Value}' is not a log level."));
         SponsorCheckLog.Error(
             log,
             "SC060",

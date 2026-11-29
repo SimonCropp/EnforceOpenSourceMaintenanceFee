@@ -216,8 +216,11 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null, GitHubYear
     // Only a one-time payment can match. A recurring tier at a declared price is paid monthly and
     // counts while it is active, like any other.
     public static bool PaysForAYear(SponsorshipEntry entry, GitHubYearlyPrices yearlyPrices) =>
-        entry.IsOneTimePayment &&
-        entry.TierPriceInCents is { } amount &&
+        entry is
+        {
+            IsOneTimePayment: true,
+            TierPriceInCents: { } amount
+        } &&
         yearlyPrices.Contains(amount);
 
     async Task<string> Post(string login, string? userCursor, string? orgCursor, string? token, Cancel cancel)
@@ -365,7 +368,7 @@ public sealed class GitHubSponsorsPlatform(HttpClient? client = null, GitHubYear
 
             if (fatal.Count > 0)
             {
-                throw new MaintenanceFeeException($"GitHub GraphQL errors: [{string.Join(",", fatal)}]");
+                throw new MaintenanceFeeException($"GitHub GraphQL errors: [{string.Join(',', fatal)}]");
             }
         }
 

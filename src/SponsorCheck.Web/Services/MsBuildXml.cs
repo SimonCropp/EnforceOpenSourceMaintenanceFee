@@ -26,7 +26,7 @@ public static class MsBuildXml
         builder.Append(head);
 
         var inline = attributes.Take(inlineCount).Select(_ => $"{_.Name}=\"{Escape(_.Value)}\"");
-        builder.Append(string.Join(" ", inline));
+        builder.Append(string.Join(' ', inline));
 
         foreach (var (name, value) in attributes.Skip(inlineCount))
         {

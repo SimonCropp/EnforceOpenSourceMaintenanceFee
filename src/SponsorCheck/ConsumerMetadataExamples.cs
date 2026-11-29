@@ -7,7 +7,7 @@
 // normal display behaviour.
 public static class ConsumerMetadataExamples
 {
-    const string newline = "\n";
+    const char newline = '\n';
 
     public static string RenderLicenseModeOptions(
         ConsumerContext context,
