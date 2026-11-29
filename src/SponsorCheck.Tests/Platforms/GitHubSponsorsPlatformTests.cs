@@ -338,9 +338,8 @@ public class GitHubSponsorsPlatformTests
         using var body = System.Text.Json.JsonDocument.Parse(capture.LastRequestBody!);
         var query = body.RootElement.GetProperty("query").GetString()!;
         await Assert.That(query).Contains("sponsorshipsAsMaintainer");
-        // What a one-time payment's window is sized and dated from.
+        // What a one-time payment is dated by.
         await Assert.That(query).Contains("tierSelectedAt");
-        await Assert.That(query).Contains("sponsorsListing");
         var variables = body.RootElement.GetProperty("variables");
         await Assert.That(variables.GetProperty("login").GetString()).IsEqualTo("alice-the-user");
         await Assert.That(variables.GetProperty("cursor").ValueKind).IsEqualTo(System.Text.Json.JsonValueKind.Null);
@@ -355,7 +354,7 @@ public class GitHubSponsorsPlatformTests
             IsActive: true,
             CreatedAt: new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
             IsPrivate: false);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
     }
 
     [Test]
@@ -370,21 +369,22 @@ public class GitHubSponsorsPlatformTests
             IsActive: false,
             CreatedAt: new(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
             IsPrivate: false);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
     }
 
     [Test]
     public async Task IsValidAt_OneTime_WithinOneMonth_Included()
     {
-        // With no rate to scale by, a one-time payment counts for one month from when it was paid,
-        // which is also the least any one-time payment gets.
+        // One-time sponsors are honoured for one month from the payment — pairs with the OSS author
+        // setting "Set minimum amount" on the GitHub Sponsors tier so a one-time payment of at least
+        // the min monthly tier value buys an effective month of sponsor status.
         var entry = new GitHubSponsorsPlatform.SponsorshipEntry(
             Login: "carol",
             IsOneTimePayment: true,
             IsActive: false,
             CreatedAt: new(2026, 5, 15, 0, 0, 0, DateTimeKind.Utc),
             IsPrivate: false);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
     }
 
     [Test]
@@ -396,14 +396,14 @@ public class GitHubSponsorsPlatformTests
             IsActive: false,
             CreatedAt: new(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc),
             IsPrivate: false);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
     }
 
     [Test]
     public async Task IsValidAt_OneTime_AtExactlyOneMonth_Included()
     {
-        // Boundary: one calendar month after the payment == now → still in. Excluding the boundary
-        // would silently drop a sponsor on the very last day of their effective month.
+        // Boundary: createdAt + 30 days == now → still in. Excluding the boundary would silently
+        // drop a sponsor on the very last day of their effective month.
         var createdAt = new DateTime(2026, 5, 2, 0, 0, 0, DateTimeKind.Utc);
         var entry = new GitHubSponsorsPlatform.SponsorshipEntry(
             Login: "carol",
@@ -411,63 +411,19 @@ public class GitHubSponsorsPlatformTests
             IsActive: false,
             CreatedAt: createdAt,
             IsPrivate: false);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, createdAt.AddMonths(1))).IsTrue();
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, null, createdAt.AddMonths(1).AddSeconds(1))).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, createdAt + GitHubSponsorsPlatform.OneTimeWindow)).IsTrue();
     }
 
-    // --- A one-time payment's window scales with its amount ---
-    //
-    // GitHub Sponsors has no yearly tier, so a sponsor paying for a year up front does it as a
-    // one-time payment. It counts for the months it would have bought at the lowest published
-    // monthly tier.
+    // --- A one-time payment is dated by the latest payment ---
 
-    static GitHubSponsorsPlatform.SponsorshipEntry OneTime(DateTime createdAt, int? priceInCents, DateTime? tierSelectedAt = null) =>
+    static GitHubSponsorsPlatform.SponsorshipEntry OneTime(DateTime createdAt, DateTime? tierSelectedAt = null) =>
         new(
             Login: "carol",
             IsOneTimePayment: true,
             IsActive: false,
             CreatedAt: createdAt,
             IsPrivate: false,
-            TierSelectedAt: tierSelectedAt,
-            TierPriceInCents: priceInCents);
-
-    [Test]
-    [Arguments(1000, 1000, 1)]
-    [Arguments(2500, 1000, 2)]
-    [Arguments(12000, 1000, 12)]
-    [Arguments(12000, 100, 120)]
-    [Arguments(500, 1000, 1)]
-    public async Task PaidMonths_TheAmountOverTheLowestMonthlyTier_RoundedDown(int priceInCents, int lowestMonthlyTierInCents, int expected)
-    {
-        // The last case is a payment below the tier, which still gets the month it always did.
-        var entry = OneTime(new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), priceInCents);
-        await Assert.That(GitHubSponsorsPlatform.PaidMonths(entry, lowestMonthlyTierInCents)).IsEqualTo(expected);
-    }
-
-    [Test]
-    public async Task PaidMonths_NoPublishedMonthlyTier_IsOneMonth()
-    {
-        var entry = OneTime(new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), 12000);
-        await Assert.That(GitHubSponsorsPlatform.PaidMonths(entry, null)).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task PaidMonths_NoTierOnTheSponsorship_IsOneMonth()
-    {
-        var entry = OneTime(new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), null);
-        await Assert.That(GitHubSponsorsPlatform.PaidMonths(entry, 1000)).IsEqualTo(1);
-    }
-
-    [Test]
-    public async Task IsValidAt_OneTime_YearPaidUpFront_LastsTheCalendarYear()
-    {
-        // $120 against a $10 tier. Twelve 30-day blocks would have ended on 2026-11-26, five days
-        // short of the year that was paid for.
-        var entry = OneTime(new(2025, 12, 1, 0, 0, 0, DateTimeKind.Utc), 12000);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1000, new(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1000, new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1000, new(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
-    }
+            TierSelectedAt: tierSelectedAt);
 
     [Test]
     public async Task IsValidAt_OneTime_RepeatPayment_DatedByTheLatestPayment()
@@ -477,10 +433,9 @@ public class GitHubSponsorsPlatformTests
         // dropped four years ago.
         var entry = OneTime(
             new(2022, 6, 24, 0, 0, 0, DateTimeKind.Utc),
-            1000,
             tierSelectedAt: new(2026, 5, 15, 0, 0, 0, DateTimeKind.Utc));
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1000, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1000, new(2026, 6, 16, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
+        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, new(2026, 6, 16, 0, 0, 0, DateTimeKind.Utc))).IsFalse();
     }
 
     [Test]
@@ -488,20 +443,12 @@ public class GitHubSponsorsPlatformTests
     {
         // GitHub records a first payment's tier a second before the sponsorship itself.
         var createdAt = new DateTime(2025, 11, 18, 20, 22, 58, DateTimeKind.Utc);
-        var entry = OneTime(createdAt, 1000, tierSelectedAt: createdAt.AddSeconds(-1));
+        var entry = OneTime(createdAt, tierSelectedAt: createdAt.AddSeconds(-1));
         await Assert.That(entry.PaidAt).IsEqualTo(createdAt);
     }
 
     [Test]
-    public async Task IsValidAt_OneTime_OutsizedPayment_IsCappedRatherThanOverflowing()
-    {
-        var entry = OneTime(new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), int.MaxValue);
-        await Assert.That(GitHubSponsorsPlatform.PaidMonths(entry, 1)).IsEqualTo(GitHubSponsorsPlatform.MaxPaidMonths);
-        await Assert.That(GitHubSponsorsPlatform.IsValidAt(entry, 1, new(2100, 1, 1, 0, 0, 0, DateTimeKind.Utc))).IsTrue();
-    }
-
-    [Test]
-    public async Task ParseResponse_ReadsTheTierPriceAndTierSelectedAt()
+    public async Task ParseResponse_ReadsTierSelectedAt()
     {
         var json = """
         {
@@ -515,7 +462,6 @@ public class GitHubSponsorsPlatformTests
                     "isOneTimePayment": true,
                     "createdAt": "2022-06-24T17:49:55Z",
                     "tierSelectedAt": "2026-06-02T18:45:38Z",
-                    "tier": { "monthlyPriceInCents": 12000 },
                     "sponsorEntity": { "__typename": "User", "login": "carol" }
                   },
                   {
@@ -533,88 +479,24 @@ public class GitHubSponsorsPlatformTests
         """;
         var page = GitHubSponsorsPlatform.ParseResponse(json);
         var carol = page.UserSponsorships.Single(_ => _.Login == "carol");
-        await Assert.That(carol.TierPriceInCents).IsEqualTo(12000);
         await Assert.That(carol.TierSelectedAt).IsEqualTo(new DateTime(2026, 6, 2, 18, 45, 38, DateTimeKind.Utc));
         await Assert.That(carol.PaidAt).IsEqualTo(new DateTime(2026, 6, 2, 18, 45, 38, DateTimeKind.Utc));
-        // Neither field is required: an entry without them parses as it did before they were read.
+        // Not required: an entry without it parses, and is dated, as it was before it was read.
         var alice = page.UserSponsorships.Single(_ => _.Login == "alice");
-        await Assert.That(alice.TierPriceInCents).IsNull();
         await Assert.That(alice.TierSelectedAt).IsNull();
+        await Assert.That(alice.PaidAt).IsEqualTo(alice.CreatedAt);
     }
 
     [Test]
-    public async Task ParseResponse_LowestMonthlyTier_SkipsOneTimeTiersAndCustomAmounts()
+    public async Task ParseResponse_RefusedTierSelectedAt_FallsBackInsteadOfFailing()
     {
-        // The last tier has lost its isOneTime flag. It is skipped rather than read as monthly, so a
-        // renamed flag falls back to the one-month window instead of letting a one-time tier set the
-        // rate.
-        var json = """
-        {
-          "data": {
-            "user": null,
-            "organization": {
-              "sponsorsListing": {
-                "tiers": {
-                  "nodes": [
-                    { "isOneTime": false, "isCustomAmount": false, "monthlyPriceInCents": 1000 },
-                    { "isOneTime": false, "isCustomAmount": false, "monthlyPriceInCents": 300 },
-                    { "isOneTime": true, "isCustomAmount": false, "monthlyPriceInCents": 100 },
-                    { "isOneTime": false, "isCustomAmount": true, "monthlyPriceInCents": 200 },
-                    { "isCustomAmount": false, "monthlyPriceInCents": 50 }
-                  ]
-                }
-              },
-              "sponsorshipsAsMaintainer": {
-                "pageInfo": { "hasNextPage": false, "endCursor": null },
-                "nodes": []
-              }
-            }
-          }
-        }
-        """;
-        var page = GitHubSponsorsPlatform.ParseResponse(json);
-        await Assert.That(page.OrgLowestMonthlyTierInCents).IsEqualTo(300);
-        await Assert.That(page.UserLowestMonthlyTierInCents).IsNull();
-    }
-
-    [Test]
-    public async Task ParseResponse_OnlyOneTimeTiers_LeavesTheRateUnknown()
-    {
+        // tierSelectedAt only moves a one-time payment's window later. If GitHub refuses it to the
+        // viewer, the pack has to go on dating by createdAt rather than fail with SC100 for an
+        // author whose sponsor list read fine before the field was asked for.
         var json = """
         {
           "data": {
             "user": {
-              "sponsorsListing": {
-                "tiers": {
-                  "nodes": [
-                    { "isOneTime": true, "isCustomAmount": false, "monthlyPriceInCents": 2500 }
-                  ]
-                }
-              },
-              "sponsorshipsAsMaintainer": {
-                "pageInfo": { "hasNextPage": false, "endCursor": null },
-                "nodes": []
-              }
-            },
-            "organization": null
-          }
-        }
-        """;
-        var page = GitHubSponsorsPlatform.ParseResponse(json);
-        await Assert.That(page.UserLowestMonthlyTierInCents).IsNull();
-    }
-
-    [Test]
-    public async Task ParseResponse_RefusedWindowFields_FallBackInsteadOfFailing()
-    {
-        // The tier and the listing only lengthen a one-time payment's window. If GitHub refuses them
-        // to the viewer, the pack has to go on with the one-month window rather than fail with SC100
-        // for an author whose sponsor list read fine before these fields were asked for.
-        var json = """
-        {
-          "data": {
-            "user": {
-              "sponsorsListing": null,
               "sponsorshipsAsMaintainer": {
                 "pageInfo": { "hasNextPage": false, "endCursor": null },
                 "nodes": [
@@ -622,7 +504,7 @@ public class GitHubSponsorsPlatformTests
                     "isActive": false,
                     "isOneTimePayment": true,
                     "createdAt": "2026-05-15T00:00:00Z",
-                    "tier": null,
+                    "tierSelectedAt": null,
                     "sponsorEntity": { "__typename": "User", "login": "carol" }
                   }
                 ]
@@ -631,52 +513,40 @@ public class GitHubSponsorsPlatformTests
             "organization": null
           },
           "errors": [
-            { "type": "FORBIDDEN", "path": [ "user", "sponsorshipsAsMaintainer", "nodes", 0, "tier" ], "message": "..." },
-            { "type": "FORBIDDEN", "path": [ "user", "sponsorsListing" ], "message": "..." }
+            { "type": "FORBIDDEN", "path": [ "user", "sponsorshipsAsMaintainer", "nodes", 0, "tierSelectedAt" ], "message": "..." }
           ]
         }
         """;
         var page = GitHubSponsorsPlatform.ParseResponse(json);
         var carol = page.UserSponsorships.Single();
-        await Assert.That(carol.TierPriceInCents).IsNull();
-        await Assert.That(page.UserLowestMonthlyTierInCents).IsNull();
-        await Assert.That(GitHubSponsorsPlatform.PaidMonths(carol, page.UserLowestMonthlyTierInCents)).IsEqualTo(1);
+        await Assert.That(carol.PaidAt).IsEqualTo(new DateTime(2026, 5, 15, 0, 0, 0, DateTimeKind.Utc));
     }
 
     [Test]
-    public async Task FetchSponsorAccounts_OneTimePayment_CountsForTheMonthsItPaidFor()
+    public async Task FetchSponsorAccounts_RepeatOneTimePayment_CountsFromTheLatestPayment()
     {
-        // Both paid six months ago against a $10 tier. erin's $120 is inside its year; frank's $10
-        // ran out five months ago.
-        var paidAt = DateTime.UtcNow.AddMonths(-6);
+        // Both first paid three years ago. erin paid again ten days ago; frank never did.
+        var firstPaid = DateTime.UtcNow.AddYears(-3);
+        var paidAgain = DateTime.UtcNow.AddDays(-10);
         var json = $$"""
         {
           "data": {
             "user": {
-              "sponsorsListing": {
-                "tiers": {
-                  "nodes": [
-                    { "isOneTime": false, "isCustomAmount": false, "monthlyPriceInCents": 1000 }
-                  ]
-                }
-              },
               "sponsorshipsAsMaintainer": {
                 "pageInfo": { "hasNextPage": false, "endCursor": null },
                 "nodes": [
                   {
                     "isActive": false,
                     "isOneTimePayment": true,
-                    "createdAt": "{{paidAt:yyyy-MM-ddTHH:mm:ssZ}}",
-                    "tierSelectedAt": "{{paidAt:yyyy-MM-ddTHH:mm:ssZ}}",
-                    "tier": { "monthlyPriceInCents": 12000 },
+                    "createdAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{paidAgain:yyyy-MM-ddTHH:mm:ssZ}}",
                     "sponsorEntity": { "__typename": "User", "login": "erin" }
                   },
                   {
                     "isActive": false,
                     "isOneTimePayment": true,
-                    "createdAt": "{{paidAt:yyyy-MM-ddTHH:mm:ssZ}}",
-                    "tierSelectedAt": "{{paidAt:yyyy-MM-ddTHH:mm:ssZ}}",
-                    "tier": { "monthlyPriceInCents": 1000 },
+                    "createdAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
+                    "tierSelectedAt": "{{firstPaid:yyyy-MM-ddTHH:mm:ssZ}}",
                     "sponsorEntity": { "__typename": "User", "login": "frank" }
                   }
                 ]
