@@ -333,7 +333,6 @@ public class VerifySponsorshipTask :
                 accounts.Add(
                     new(
                         entry.Key,
-                        entry.Value,
                         url,
                         ConsumerMetadataNames.For(entry.Key)));
             }
