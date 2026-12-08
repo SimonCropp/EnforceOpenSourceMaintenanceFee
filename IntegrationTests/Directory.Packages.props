@@ -10,6 +10,6 @@
     <PackageVersion Include="Verify.TUnit" Version="33.9.0" />
     <PackageVersion Include="SponsorCheck" Version="$(Version)" />
     <PackageVersion Include="DiffEngine" Version="21.2.2" />
-    <PackageVersion Include="ProjectFiles" Version="1.6.0" />
+    <PackageVersion Include="ProjectFiles" Version="1.7.0" />
   </ItemGroup>
 </Project>

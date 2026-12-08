@@ -4,8 +4,8 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="ProjectDefaults" Version="1.0.192" />
-    <PackageVersion Include="ProjectFiles" Version="1.6.0" />
+    <PackageVersion Include="ProjectDefaults" Version="1.0.193" />
+    <PackageVersion Include="ProjectFiles" Version="1.7.0" />
     <!-- Pinned to the last 17.11 patch deliberately, not floated. These are the MSBuild APIs the
          bundler and verifier tasks bind against, and a task is loaded into whatever MSBuild the
          consumer is running, so the reference belongs at the oldest host worth supporting rather
@@ -29,7 +29,7 @@
     <PackageVersion Include="bunit" Version="2.15.2" />
     <PackageVersion Include="Verify.Bunit" Version="14.1.0" />
     <PackageVersion Include="Microsoft.Playwright" Version="1.65.2" />
-    <PackageVersion Include="Verify.Playwright" Version="3.3.0" />
+    <PackageVersion Include="Verify.Playwright" Version="3.4.0" />
     <PackageVersion Include="DiffEngine" Version="21.2.2" />
   </ItemGroup>
 </Project>
