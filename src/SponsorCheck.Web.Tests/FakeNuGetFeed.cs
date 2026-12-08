@@ -51,35 +51,25 @@ public sealed class FakeNuGetFeed
 
         if (nupkg == null)
         {
-            return route.FulfillAsync(new()
-            {
-                Status = 404
-            });
+            return route.FulfillAsync(status: 404);
         }
 
         if (request.Url.EndsWith("/index.json", StringComparison.Ordinal))
         {
-            return route.FulfillAsync(new()
-            {
-                Status = 200,
-                ContentType = "application/json",
-                Body = $"{{\"versions\":[\"{version}\"]}}"
-            });
+            return route.FulfillAsync(
+                status: 200,
+                contentType: "application/json",
+                body: $"{{\"versions\":[\"{version}\"]}}");
         }
 
         if (request.Url.EndsWith(".nupkg", StringComparison.Ordinal))
         {
-            return route.FulfillAsync(new()
-            {
-                Status = 200,
-                ContentType = "application/octet-stream",
-                BodyBytes = nupkg
-            });
+            return route.FulfillAsync(
+                status: 200,
+                contentType: "application/octet-stream",
+                bodyBytes: nupkg);
         }
 
-        return route.FulfillAsync(new()
-        {
-            Status = 404
-        });
+        return route.FulfillAsync(status: 404);
     }
 }

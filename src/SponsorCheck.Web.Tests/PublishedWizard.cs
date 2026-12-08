@@ -113,13 +113,10 @@ public sealed class PublishedWizard : IAsyncDisposable
         var browser = await playwright.Chromium.LaunchAsync();
         // Fixed viewport so screenshots are deterministic across machines.
         var context = await browser.NewContextAsync(
-            new()
+            viewportSize: new()
             {
-                ViewportSize = new()
-                {
-                    Width = 1280,
-                    Height = 900
-                }
+                Width = 1280,
+                Height = 900
             });
         var wizard = new PublishedWizard(app, playwright, browser, context, port);
         await wizard.WarmUp();
@@ -139,10 +136,7 @@ public sealed class PublishedWizard : IAsyncDisposable
         await page.GotoAsync(Url());
         await page.WaitForSelectorAsync(
             ".role-cards",
-            new()
-            {
-                Timeout = 120_000
-            });
+            timeout: 120_000);
         await page.CloseAsync();
     }
 
