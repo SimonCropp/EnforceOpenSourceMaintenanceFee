@@ -2,10 +2,10 @@ namespace SponsorCheck.IntegrationTests;
 
 public static class TestEnvironment
 {
-    public static string RepoRoot { get; } = Path.GetFullPath(Path.Combine(ProjectFiles.ProjectDirectory, "..", ".."));
+    public static string RepoRoot { get; } = (ProjectFiles.ProjectDirectory + "../..").FullPath;
 
     public static string SrcNugetsDir => Path.Combine(RepoRoot, "nugets");
-    public static string FixturesDir => Path.Combine(RepoRoot, "IntegrationTests", "Fixtures");
+    public static string FixturesDir { get; } = (ProjectFiles.ProjectDirectory + "../Fixtures").FullPath;
     public static string OverrideListPath => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ProjectFiles.Fixtures.sponsors_override_json));
 
     public static string MakeWorkDir([CallerMemberName] string caller = "")

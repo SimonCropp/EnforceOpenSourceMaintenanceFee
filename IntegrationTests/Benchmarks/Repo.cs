@@ -2,7 +2,7 @@ namespace SponsorCheck.Benchmarks;
 
 public static class Repo
 {
-    public static string Root { get; } = Path.GetFullPath(Path.Combine(ProjectFiles.ProjectDirectory, "..", ".."));
+    public static string Root { get; } = (ProjectFiles.ProjectDirectory + "../..").FullPath;
 
     public static string SponsorListOverride => Path.Combine(Root, "IntegrationTests", "IntegrationTests", "Fixtures", "sponsors-override.json");
 
